@@ -290,15 +290,16 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
 
     context.subscribe(subscriptions);
 
-    const tree = buildSettingsTree(config, eligibleTopics);
-    context.updatePanelSettingsEditor({
-      actionHandler: settingsActionHandler,
-      nodes: tree,
-    });
-
     return () => {
       context.unsubscribeAll();
     };
+  }, [config.disabledTopics, context, eligibleTopics]);
+
+  useEffect(() => {
+    context.updatePanelSettingsEditor({
+      actionHandler: settingsActionHandler,
+      nodes: buildSettingsTree(config, eligibleTopics),
+    });
   }, [config, context, eligibleTopics, settingsActionHandler]);
 
   // Subscribe to eligible and enabled topics for range messages
@@ -329,7 +330,7 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
         unsubscribe();
       }
     };
-  }, [config, context, eligibleTopics]);
+  }, [config.disabledTopics, context, eligibleTopics]);
 
   type TopicGroups = {
     baseColor: string;
