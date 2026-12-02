@@ -107,6 +107,15 @@ function FilteredPointLayer(args: FilteredPointLayerArgs): FeatureGroup {
         args.onHover?.(undefined);
       }
     });
+
+    // Rebuilding the layer removes its markers without a mouseout, which would leave the preview
+    // time pinned to a marker that no longer exists.
+    markersLayer.on("remove", () => {
+      if (currentHoveredMarker) {
+        currentHoveredMarker = undefined;
+        args.onHover?.(undefined);
+      }
+    });
   }
   if (args.onClick) {
     markersLayer.on("click", (event) => {
