@@ -956,6 +956,32 @@ describe("PlotCoordinator", () => {
   });
 
   describe("isFollowingCurrentTime", () => {
+    const reportPlaybackAt5s = () => {
+      plotCoordinator.handlePlayerState(
+        PlayerBuilder.playerState({
+          activeData: PlayerBuilder.activeData({
+            startTime: RosTimeBuilder.time({ sec: 100, nsec: 0 }),
+            currentTime: RosTimeBuilder.time({ sec: 105, nsec: 0 }),
+          }),
+        }),
+      );
+    };
+
+    it("should be false until the playback time is known", () => {
+      // GIVEN a timestamp plot following the last 4 s
+      plotCoordinator.handleConfig(
+        PlotBuilder.config({ xAxisVal: "timestamp", followingViewWidth: 4, paths: [] }),
+        "light",
+        {},
+      );
+
+      // WHEN no player state has reported a playback time yet
+      const following = plotCoordinator.isFollowingCurrentTime();
+
+      // THEN the x-axis does not follow it, matching an axis that falls back to the dataset range
+      expect(following).toBe(false);
+    });
+
     it("should be true for a timestamp plot with a fixed x-axis range", () => {
       // GIVEN a timestamp plot following the last 4 s
       plotCoordinator.handleConfig(
@@ -963,6 +989,7 @@ describe("PlotCoordinator", () => {
         "light",
         {},
       );
+      reportPlaybackAt5s();
 
       // WHEN asking whether the x-axis follows the playback time
       const following = plotCoordinator.isFollowingCurrentTime();
@@ -982,6 +1009,7 @@ describe("PlotCoordinator", () => {
         "light",
         {},
       );
+      reportPlaybackAt5s();
 
       // WHEN asking whether the x-axis follows the playback time
       const following = plotCoordinator.isFollowingCurrentTime();
@@ -997,6 +1025,7 @@ describe("PlotCoordinator", () => {
         "light",
         {},
       );
+      reportPlaybackAt5s();
 
       // WHEN asking whether the x-axis follows the playback time
       const following = plotCoordinator.isFollowingCurrentTime();
@@ -1012,6 +1041,7 @@ describe("PlotCoordinator", () => {
         "light",
         {},
       );
+      reportPlaybackAt5s();
       await settle();
 
       // WHEN the user zooms the x-axis to 1 s - 3 s
@@ -1030,6 +1060,7 @@ describe("PlotCoordinator", () => {
         "light",
         {},
       );
+      reportPlaybackAt5s();
 
       // WHEN another plot syncs its x-axis to 2 s - 6 s
       plotCoordinator.setGlobalBounds({ min: 2, max: 6 });
@@ -1045,6 +1076,7 @@ describe("PlotCoordinator", () => {
         "light",
         {},
       );
+      reportPlaybackAt5s();
       plotCoordinator.setGlobalBounds({ min: 2, max: 6 });
 
       // WHEN the view is reset

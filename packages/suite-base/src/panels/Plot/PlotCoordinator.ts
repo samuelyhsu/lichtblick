@@ -406,16 +406,16 @@ export class PlotCoordinator extends EventEmitter<PlotCoordinatorEventTypes> {
 
   /**
    * Whether the x-axis window ends at the current playback time: a timestamp plot with a fixed
-   * x-axis range (followingViewWidth) that the user has not zoomed/panned and that is not synced
-   * to another plot's x-axis.
+   * x-axis range (followingViewWidth) and a known playback time, that the user has not
+   * zoomed/panned and that is not synced to another plot's x-axis.
    */
   public isFollowingCurrentTime(): boolean {
-    return (
-      this.isTimeseriesPlot &&
-      this.followRange != undefined &&
-      !this.interactionBounds &&
-      !this.globalBounds
-    );
+    return this.getFollowModeXMax() != undefined && !this.interactionBounds && !this.globalBounds;
+  }
+
+  /** The x-axis max that follow mode asks for, before zoom/pan and sync override it. */
+  private getFollowModeXMax(): number | undefined {
+    return this.isTimeseriesPlot && this.followRange != undefined ? this.currentSeconds : undefined;
   }
 
   private updateCurrentSeconds(secondsSinceStart: number): void {
@@ -443,11 +443,7 @@ export class PlotCoordinator extends EventEmitter<PlotCoordinatorEventTypes> {
   }
 
   private getXResetBounds(): Partial<Bounds1D> {
-    const currentSecondsIfFollowMode =
-      this.isTimeseriesPlot && this.followRange != undefined && this.currentSeconds != undefined
-        ? this.currentSeconds
-        : undefined;
-    const xMax = currentSecondsIfFollowMode ?? this.configBounds.x.max ?? this.datasetRange?.max;
+    const xMax = this.getFollowModeXMax() ?? this.configBounds.x.max ?? this.datasetRange?.max;
 
     const xMinIfFollowMode =
       this.isTimeseriesPlot && this.followRange != undefined && xMax != undefined
