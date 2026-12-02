@@ -171,5 +171,37 @@ describe("VerticalBars", () => {
       expect(bar.style.display).toBe("block");
       expect(bar.style.transform).toBe("translateX(60px)");
     });
+
+    it("should keep the bar at the playback time when the coordinator is replaced while paused", () => {
+      // GIVEN a paused plot at 3 s on a fixed 1 s - 5 s x-axis
+      mockCoordinator.isFollowingCurrentTime.mockReturnValue(false);
+      const { rerender } = setup({ coordinator: mockCoordinator });
+      emitXScale(xScale);
+      emitPlayerState(at(3));
+
+      // WHEN the plot rebuilds its coordinator (e.g. after a theme change) and the new one renders
+      // the same x scale; a paused player emits no new state
+      const nextCoordinator = {
+        on: jest.fn(),
+        off: jest.fn(),
+        isFollowingCurrentTime: jest.fn().mockReturnValue(false),
+      };
+      rerender(
+        <VerticalBars
+          hoverComponentId="test"
+          xAxisIsPlaybackTime
+          coordinator={nextCoordinator as never}
+        />,
+      );
+      const [, nextHandler] = nextCoordinator.on.mock.calls.find(
+        ([event]: [string]) => event === "xScaleChanged",
+      )!;
+      nextHandler(xScale);
+
+      // THEN the bar is still shown at the playback time
+      const bar = screen.getByTestId("vertical-bar");
+      expect(bar.style.display).toBe("block");
+      expect(bar.style.transform).toBe("translateX(60px)");
+    });
   });
 });

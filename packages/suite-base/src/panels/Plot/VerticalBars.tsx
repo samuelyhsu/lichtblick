@@ -36,6 +36,10 @@ export const VerticalBars = React.memo(function VerticalBars({
     isPlaybackSeconds: xAxisIsPlaybackTime,
   });
   const latestHoverValue = useLatest(hoverValue);
+  // Read through a ref so updateBars keeps its identity when the coordinator is replaced (e.g. on a
+  // theme change). Otherwise the pipeline subscription below re-runs and drops the current time,
+  // and a paused player never sends it again.
+  const latestCoordinator = useLatest(coordinator);
   const latestCurrentTimeSinceStart = useRef<number | undefined>();
   const latestXScale = useRef<Scale | undefined>();
 
@@ -46,11 +50,11 @@ export const VerticalBars = React.memo(function VerticalBars({
     if (!currentTimeBarRef.current || !hoverBarRef.current) {
       return;
     }
-    // When the x-axis follows the playback time it ends at the current time, so the bar would only
-    // sit on the right edge. The new scale also arrives only after an async render, so on every
-    // tick the time first passes the old max and the bar would vanish and reappear (flicker).
+    // A following x-axis would only ever put the bar on its right edge, and because the new scale
+    // arrives after an async render, the time briefly passes the old max on every tick and the bar
+    // would vanish and reappear (flicker).
     const currentTimePixel =
-      coordinator?.isFollowingCurrentTime() === true
+      latestCoordinator.current?.isFollowingCurrentTime() === true
         ? undefined
         : getPixelForXValue(latestXScale.current, latestCurrentTimeSinceStart.current);
     const hoverValuePixel = getPixelForXValue(
@@ -71,7 +75,7 @@ export const VerticalBars = React.memo(function VerticalBars({
     } else {
       hoverBarRef.current.style.display = "none";
     }
-  }, [coordinator, latestHoverValue]);
+  }, [latestCoordinator, latestHoverValue]);
 
   useLayoutEffect(() => {
     updateBars();
