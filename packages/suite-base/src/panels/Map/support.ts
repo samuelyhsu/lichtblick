@@ -8,6 +8,7 @@
 import { Feature, FeatureCollection, GeoJsonObject } from "geojson";
 import { PathOptions, geoJSON } from "leaflet";
 
+import { toSec } from "@lichtblick/rostime";
 import { MessageEvent } from "@lichtblick/suite";
 import { FoxgloveMessages } from "@lichtblick/suite-base/types/FoxgloveMessages";
 
@@ -29,6 +30,41 @@ export function hasFix(ev: MessageEvent<NavSatFixMsg>): boolean {
     default:
       return false;
   }
+}
+
+/**
+ * Index range [start, end) of the events received within [currentTimeSec - decayTimeSec,
+ * currentTimeSec]; `events` must be sorted by receive time. Events after the current time fall
+ * outside the range, so a trail never shows positions not yet reached.
+ */
+export function decayTimeRange(
+  events: readonly MessageEvent[],
+  currentTimeSec: number,
+  decayTimeSec: number,
+): { start: number; end: number } {
+  const startSec = currentTimeSec - decayTimeSec;
+  return {
+    start: firstIndexWhere(events, (event) => toSec(event.receiveTime) >= startSec),
+    end: firstIndexWhere(events, (event) => toSec(event.receiveTime) > currentTimeSec),
+  };
+}
+
+/** Binary search; `predicate` must be false for a prefix of `events` and true for the rest. */
+function firstIndexWhere(
+  events: readonly MessageEvent[],
+  predicate: (event: MessageEvent) => boolean,
+): number {
+  let low = 0;
+  let high = events.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (predicate(events[mid]!)) {
+      high = mid;
+    } else {
+      low = mid + 1;
+    }
+  }
+  return low;
 }
 
 export function isGeoJSONMessage(msgEvent: MessageEvent): msgEvent is GeoJsonMessage {

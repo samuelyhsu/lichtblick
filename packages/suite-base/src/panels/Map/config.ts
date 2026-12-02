@@ -16,6 +16,13 @@ export type Config = {
   customTileUrl: string;
   disabledTopics: string[];
   followTopic: string;
+  /**
+   * Seconds before the current playback time, by receive time, whose NavSatFix points are drawn as
+   * a trail, like the 3D panel's decay time; undefined or 0 draws no trail, leaving only the
+   * current position marker. GeoJSON is exempt because it usually carries static map features that
+   * are published once and would otherwise disappear.
+   */
+  decayTime?: number;
   layer: string;
   topicColors: Record<string, string>;
   zoomLevel?: number;
@@ -133,6 +140,17 @@ export function buildSettingsTree(
     input: "select",
     value: config.followTopic,
     options: followTopicOptions,
+  };
+
+  generalSettings.decayTime = {
+    label: "Decay time",
+    input: "number",
+    min: 0,
+    step: 0.5,
+    precision: 3,
+    placeholder: "0 seconds",
+    value: config.decayTime,
+    help: "Draw a trail through the GPS points received within this many seconds before the current time. Leave empty or 0 to draw no trail. GeoJSON is not affected.",
   };
 
   const settings: SettingsTreeNodes = {

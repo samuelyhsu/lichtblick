@@ -23,7 +23,7 @@ import { useResizeDetector } from "react-resize-detector";
 import { useDebouncedCallback } from "use-debounce";
 
 import { filterMap } from "@lichtblick/den/collection";
-import { toSec } from "@lichtblick/rostime";
+import { compare, toSec } from "@lichtblick/rostime";
 import {
   MessageEvent,
   PanelExtensionContext,
@@ -38,20 +38,29 @@ import { POINT_MARKER_RADIUS } from "@lichtblick/suite-base/panels/Map/constants
 import ThemeProvider from "@lichtblick/suite-base/theme/ThemeProvider";
 import { darkColor, lightColor, lineColors } from "@lichtblick/suite-base/util/plotColors";
 
+import { NavTrailLayer } from "./NavTrailLayer";
 import { buildSettingsTree, Config, validateCustomUrl } from "./config";
 import {
   GeoJsonMessage,
   hasFix,
+  decayTimeRange,
   isGeoJSONMessage,
   isSupportedSchema,
   isValidMapMessage,
   parseGeoJSON,
 } from "./support";
-import { MapPanelMessage, Point } from "./types";
+import { MapPanelMessage, NavSatFixMsg, Point } from "./types";
 
 type MapPanelProps = {
   context: PanelExtensionContext;
 };
+
+type NavSatFixEvent = MessageEvent<NavSatFixMsg>;
+
+type IndexRange = { start: number; end: number };
+
+const EMPTY_NAV_EVENTS: readonly NavSatFixEvent[] = [];
+const EMPTY_RANGE: IndexRange = { start: 0, end: 0 };
 
 function MapPanel(props: MapPanelProps): React.JSX.Element {
   const { context } = props;
@@ -66,6 +75,7 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
       customTileUrl: initialConfig.customTileUrl ?? "",
       disabledTopics: initialConfig.disabledTopics ?? [],
       followTopic: initialConfig.followTopic ?? "",
+      decayTime: initialConfig.decayTime,
       layer: initialConfig.layer ?? "map",
       topicColors: initialConfig.topicColors ?? {},
       zoomLevel: initialConfig.zoomLevel,
@@ -121,6 +131,41 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
 
   // Panel state management to track the current preview time
   const [previewTime, setPreviewTime] = useState<number | undefined>();
+
+  // Stays undefined until a decay time starts watching currentTime.
+  const [currentTime, setCurrentTime] = useState<number | undefined>();
+
+  const { decayTime } = config;
+  const decayTimeEnabled = (decayTime ?? 0) > 0;
+
+  // Sorted by receive time so the decay time can binary-search each topic.
+  const navMessagesByTopic = useMemo(() => {
+    const byTopic = new Map<string, NavSatFixEvent[]>();
+    for (const message of allNavMessages) {
+      const events = byTopic.get(message.topic);
+      if (events) {
+        events.push(message);
+      } else {
+        byTopic.set(message.topic, [message]);
+      }
+    }
+    for (const events of byTopic.values()) {
+      events.sort((a, b) => compare(a.receiveTime, b.receiveTime));
+    }
+    return byTopic;
+  }, [allNavMessages]);
+
+  // The part of each topic's events drawn as its trail; a topic without a range draws none.
+  const trailRanges = useMemo(() => {
+    const ranges = new Map<string, IndexRange>();
+    if (decayTime == undefined || decayTime <= 0 || currentTime == undefined) {
+      return ranges;
+    }
+    for (const [topic, events] of navMessagesByTopic) {
+      ranges.set(topic, decayTimeRange(events, currentTime, decayTime));
+    }
+    return ranges;
+  }, [currentTime, decayTime, navMessagesByTopic]);
 
   const [currentMap, setCurrentMap] = useState<LeafMap | undefined>(undefined);
 
@@ -237,6 +282,12 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
         return { ...oldConfig, followTopic: String(value) };
       });
     }
+
+    if (path[1] === "decayTime" && input === "number") {
+      setConfig((oldConfig) => {
+        return { ...oldConfig, decayTime: value };
+      });
+    }
   }, []);
 
   useEffect(() => {
@@ -302,6 +353,15 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
     });
   }, [config, context, eligibleTopics, settingsActionHandler]);
 
+  // Watching currentTime renders the panel on every playback tick instead of only when new GPS
+  // messages arrive, so only start once a decay time needs it. The extension API has no
+  // unwatch, so it stays on for the panel's lifetime.
+  useEffect(() => {
+    if (decayTimeEnabled) {
+      context.watch("currentTime");
+    }
+  }, [context, decayTimeEnabled]);
+
   // Subscribe to eligible and enabled topics for range messages
   useLayoutEffect(() => {
     // Clear previous messages when subscriptions change
@@ -336,21 +396,26 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
     baseColor: string;
     topicGroup: LayerGroup;
     currentFrame: FeatureGroup;
-    allFrames: FeatureGroup;
+    // GeoJSON and the NavSatFix trail live in separate groups so the trail can follow the decay
+    // time without re-parsing GeoJSON.
+    allGeoFrames: FeatureGroup;
+    navTrail: FeatureGroup;
   };
 
-  // topic layers is a map of topic -> two feature groups
-  // A feature group for all messages markers, and a feature group for current frame markers
+  // topic layers is a map of topic -> feature groups for all GeoJSON messages, the NavSatFix
+  // trail, and the current frame markers
   const topicLayers = useMemo(() => {
     const topicLayerMap = new Map<string, TopicGroups>();
     let i = 0;
     for (const topic of eligibleTopics) {
-      const allFrames = new FeatureGroup();
+      const allGeoFrames = new FeatureGroup();
+      const navTrail = new FeatureGroup();
       const currentFrame = new FeatureGroup();
-      const topicGroup = new LayerGroup([allFrames, currentFrame]);
+      const topicGroup = new LayerGroup([allGeoFrames, navTrail, currentFrame]);
       topicLayerMap.set(topic.name, {
         topicGroup,
-        allFrames,
+        allGeoFrames,
+        navTrail,
         currentFrame,
         baseColor: config.topicColors[topic.name] ?? lineColors[i]!,
       });
@@ -411,6 +476,10 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
     context.onRender = (renderState, done) => {
       setRenderDone(() => done);
       setPreviewTime(renderState.previewTime);
+
+      if (renderState.currentTime) {
+        setCurrentTime(toSec(renderState.currentTime));
+      }
 
       if (renderState.topics) {
         // Changing the topic list clears all map layers so we try to preserve reference identity
@@ -530,40 +599,73 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
     }
 
     for (const [topic, topicLayer] of topicLayers) {
-      topicLayer.allFrames.clearLayers();
-
-      const navMessages = allNavMessages.filter((message) => message.topic === topic);
-      const pointLayer = FilteredPointLayer({
-        map: currentMap,
-        navSatMessageEvents: navMessages,
-        bounds: filterBounds ?? currentMap.getBounds(),
-        color: lightColor(topicLayer.baseColor),
-        hoverColor: darkColor(topicLayer.baseColor),
-        onHover,
-        onClick,
-      });
-
-      topicLayer.allFrames.addLayer(pointLayer);
-
-      // Push this layer to the back so it renders under the current messages.
-      pointLayer.bringToBack();
-
-      allGeoMessages
-        .filter((message) => message.topic === topic)
-        .forEach((message) => {
-          addGeoJsonMessage(message, topicLayer.allFrames);
-        });
+      topicLayer.allGeoFrames.clearLayers();
+      for (const message of allGeoMessages) {
+        if (message.topic === topic) {
+          addGeoJsonMessage(message, topicLayer.allGeoFrames);
+        }
+      }
     }
-  }, [
-    addGeoJsonMessage,
-    allGeoMessages,
-    allNavMessages,
-    currentMap,
-    filterBounds,
-    onClick,
-    onHover,
-    topicLayers,
-  ]);
+  }, [addGeoJsonMessage, allGeoMessages, currentMap, topicLayers]);
+
+  // Everything a trail layer is built from besides its own messages.
+  const trailLayerInputs = useMemo(
+    () => ({ map: currentMap, bounds: filterBounds, onClick, onHover }),
+    [currentMap, filterBounds, onClick, onHover],
+  );
+
+  // Each topic's trail layer and what it was built from. A change to any of these builds a new
+  // layer; a moving range alone only updates the layer, which happens on every playback tick.
+  const builtTrailsRef = useRef(
+    new Map<
+      string,
+      {
+        inputs: typeof trailLayerInputs;
+        topicLayer: TopicGroups;
+        events: readonly NavSatFixEvent[];
+        trail: NavTrailLayer;
+      }
+    >(),
+  );
+
+  useEffect(() => {
+    const { map, bounds } = trailLayerInputs;
+    if (!map) {
+      return;
+    }
+
+    const builtTrails = builtTrailsRef.current;
+    for (const topic of builtTrails.keys()) {
+      if (!topicLayers.has(topic)) {
+        builtTrails.delete(topic);
+      }
+    }
+    for (const [topic, topicLayer] of topicLayers) {
+      const events = navMessagesByTopic.get(topic) ?? EMPTY_NAV_EVENTS;
+      const range = trailRanges.get(topic) ?? EMPTY_RANGE;
+      let built = builtTrails.get(topic);
+      if (
+        built?.inputs !== trailLayerInputs ||
+        built.topicLayer !== topicLayer ||
+        built.events !== events
+      ) {
+        topicLayer.navTrail.clearLayers();
+        const trail = new NavTrailLayer({
+          map,
+          bounds: bounds ?? map.getBounds(),
+          events,
+          color: lightColor(topicLayer.baseColor),
+          hoverColor: darkColor(topicLayer.baseColor),
+          onHover: trailLayerInputs.onHover,
+          onClick: trailLayerInputs.onClick,
+        });
+        topicLayer.navTrail.addLayer(trail.layer);
+        built = { inputs: trailLayerInputs, topicLayer, events, trail };
+        builtTrails.set(topic, built);
+      }
+      built.trail.setRange(range.start, range.end);
+    }
+  }, [navMessagesByTopic, topicLayers, trailLayerInputs, trailRanges]);
 
   // create a filtered marker layer for the current nav messages
   // this effect is added after the allNavMessages so the layer appears above
