@@ -6,7 +6,6 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
 import { NumericType, PackedElementField, PointCloud } from "@foxglove/schemas";
-import * as _ from "lodash-es";
 import * as THREE from "three";
 
 import { Time, toNanoSec } from "@lichtblick/rostime";
@@ -35,7 +34,12 @@ import {
 } from "./colorMode";
 import type { AnyRendererSubscription, IRenderer } from "../IRenderer";
 import { BaseUserData, Renderable } from "../Renderable";
-import { PartialMessage, PartialMessageEvent, SceneExtension } from "../SceneExtension";
+import {
+  onlyLastByTopicMessageExcept,
+  PartialMessage,
+  PartialMessageEvent,
+  SceneExtension,
+} from "../SceneExtension";
 import { SettingsTreeEntry, SettingsTreeNodeWithActionHandler } from "../SettingsManager";
 import { POINTCLOUD_DATATYPES as FOXGLOVE_POINTCLOUD_DATATYPES } from "../foxglove";
 import {
@@ -749,27 +753,11 @@ export class PointClouds extends SceneExtension<PointCloudHistoryRenderable> {
   }
 
   #processMessageQueue<T>(msgs: MessageEvent<T>[]): MessageEvent<T>[] {
-    if (msgs.length === 0) {
-      return msgs;
-    }
-    const msgsByTopic = _.groupBy(msgs, (msg) => msg.topic);
-    const finalQueue: MessageEvent<T>[] = [];
-    for (const topic in msgsByTopic) {
-      const topicMsgs = msgsByTopic[topic]!;
+    return onlyLastByTopicMessageExcept(msgs, (topic) => {
       const userSettings = (this.renderer.config.topics[topic] ??
         {}) as Partial<LayerSettingsPointClouds>;
-      // if the topic has a decaytime add all messages to queue for topic
-      if ((userSettings.decayTime ?? DEFAULT_SETTINGS.decayTime) > 0) {
-        finalQueue.push(...topicMsgs);
-        continue;
-      }
-      const latestMsg = topicMsgs[topicMsgs.length - 1];
-      if (latestMsg) {
-        finalQueue.push(latestMsg);
-      }
-    }
-
-    return finalQueue;
+      return (userSettings.decayTime ?? DEFAULT_SETTINGS.decayTime) > 0;
+    });
   }
 
   public override settingsNodes(): SettingsTreeEntry[] {

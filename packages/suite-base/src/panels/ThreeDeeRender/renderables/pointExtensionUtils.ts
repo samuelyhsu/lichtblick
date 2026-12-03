@@ -8,7 +8,7 @@
 import { t } from "i18next";
 import * as THREE from "three";
 
-import { SettingsTreeNode, Topic } from "@lichtblick/suite";
+import { SettingsTreeField, SettingsTreeNode, Topic } from "@lichtblick/suite";
 import { DynamicBufferGeometry } from "@lichtblick/suite-base/panels/ThreeDeeRender/DynamicBufferGeometry";
 import { IRenderer } from "@lichtblick/suite-base/panels/ThreeDeeRender/IRenderer";
 import { BaseUserData, Renderable } from "@lichtblick/suite-base/panels/ThreeDeeRender/Renderable";
@@ -121,20 +121,28 @@ export function pointSettingsNode(
         ],
         value: pointShape,
       },
-      decayTime: {
-        label: t("threeDee:decayTime"),
-        input: "number",
-        step: 0.5,
-        placeholder: t("threeDee:decayTimeDefaultZeroSeconds"),
-        min: 0,
-        precision: 3,
-        value: decayTime,
-      },
+      decayTime: decayTimeField(decayTime),
       ...colorModeFields,
     },
   };
 
   return node;
+}
+
+/**
+ * Settings field for a layer's decay time: how many seconds before the current time, by receive
+ * time, the layer keeps drawing earlier messages. Empty or 0 draws only the latest message.
+ */
+export function decayTimeField(value: number | undefined): SettingsTreeField {
+  return {
+    label: t("threeDee:decayTime"),
+    input: "number",
+    step: 0.5,
+    placeholder: t("threeDee:decayTimeDefaultZeroSeconds"),
+    min: 0,
+    precision: 3,
+    value,
+  };
 }
 
 /**
