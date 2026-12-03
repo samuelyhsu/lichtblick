@@ -266,6 +266,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
   #fetchAsset: BuiltinPanelExtensionContext["unstable_fetchAsset"];
 
   public readonly displayTemporaryError?: (str: string) => void;
+  public readonly subscribeMessageRange?: BuiltinPanelExtensionContext["unstable_subscribeMessageRange"];
   /** Options passed for local testing and storybook. */
   public readonly testOptions: TestOptions;
   public analytics?: IAnalytics;
@@ -277,12 +278,14 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
     sceneExtensionConfig: SceneExtensionConfig;
     customCameraModels: CameraModelsMap;
     fetchAsset: BuiltinPanelExtensionContext["unstable_fetchAsset"];
+    subscribeMessageRange?: BuiltinPanelExtensionContext["unstable_subscribeMessageRange"];
     displayTemporaryError?: (message: string) => void;
     testOptions: TestOptions;
   }) {
     super();
     this.customCameraModels = args.customCameraModels;
     this.displayTemporaryError = args.displayTemporaryError;
+    this.subscribeMessageRange = args.subscribeMessageRange;
     // NOTE: Global side effect
     THREE.Object3D.DEFAULT_UP = new THREE.Vector3(0, 0, 1);
 

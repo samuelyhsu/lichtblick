@@ -422,6 +422,13 @@ export interface IRenderer extends EventEmitter<RendererEvents> {
   // Function to fetch an asset from Studio's asset manager.
   fetchAsset: BuiltinPanelExtensionContext["unstable_fetchAsset"];
 
+  /**
+   * Reads a time range of a topic's messages from the data source, for layers that rebuild the
+   * history a seek discarded. Undefined when the panel does not provide it; real-time data sources
+   * cannot read ranges and deliver no messages.
+   */
+  readonly subscribeMessageRange?: BuiltinPanelExtensionContext["unstable_subscribeMessageRange"];
+
   /** Returns whether active scene extensions can handle the MessagePaths being dropped */
   getDropStatus: (paths: readonly DraggedMessagePath[]) => MessagePathDropStatus;
 

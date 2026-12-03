@@ -94,6 +94,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
     initialState,
     saveState,
     unstable_fetchAsset: fetchAsset,
+    unstable_subscribeMessageRange: subscribeMessageRange,
     unstable_setMessagePathDropConfig: setMessagePathDropConfig,
     unstable_setAlert: setPanelAlert,
   } = context;
@@ -155,6 +156,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
           config: configRef.current,
           interfaceMode,
           fetchAsset,
+          subscribeMessageRange,
           sceneExtensionConfig: _.merge(
             {},
             DEFAULT_SCENE_EXTENSION_CONFIG,
@@ -179,6 +181,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
     customCameraModels,
     interfaceMode,
     fetchAsset,
+    subscribeMessageRange,
     testOptions,
     displayTemporaryError,
   ]);
@@ -630,8 +633,11 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
         }
       }
       if (shouldSubscribe) {
+        // A layer with a decay time draws every message within it, so it must not be sampled.
+        const decayTime = (config.topics[topic.name] as { decayTime?: number } | undefined)
+          ?.decayTime;
         const sampling =
-          rendererSubscription.preload === true
+          rendererSubscription.preload === true || (decayTime ?? 0) > 0
             ? undefined
             : { mode: "latest-per-render-tick" as const };
         newSubscriptions.push({
