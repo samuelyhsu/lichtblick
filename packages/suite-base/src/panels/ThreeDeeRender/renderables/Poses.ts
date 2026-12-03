@@ -147,6 +147,8 @@ type TopicTrail = {
   /** The settings `line` was last drawn with. */
   lineSettings: LayerSettingsPose | undefined;
   cancelBackfill: (() => void) | undefined;
+  /** Whether the backfill waits for the fixed frame, which decides whether the topic gets one. */
+  backfillDeferred: boolean;
 };
 
 export class Poses extends SceneExtension<PoseRenderable> {
@@ -156,6 +158,7 @@ export class Poses extends SceneExtension<PoseRenderable> {
 
   public constructor(renderer: IRenderer, name: string = Poses.extensionId) {
     super(name, renderer);
+    renderer.on("preloadedMessagesAdded", this.#handlePreloadedMessages);
   }
 
   public override getSubscriptions(): readonly AnyRendererSubscription[] {
@@ -329,6 +332,10 @@ export class Poses extends SceneExtension<PoseRenderable> {
         continue;
       }
 
+      if (topicTrail.backfillDeferred && this.renderer.fixedFrameId != undefined) {
+        this.#backfillTrail(topic, topicTrail, settings.decayTime);
+      }
+
       const { trail, line } = topicTrail;
       trail.expire(currentTime - BigInt(Math.round(settings.decayTime * 1e9)));
       const pointsChanged = trail.update(this.renderer.transformTree, fixedFrameId, currentTime);
@@ -359,11 +366,19 @@ export class Poses extends SceneExtension<PoseRenderable> {
   }
 
   public override dispose(): void {
+    this.renderer.off("preloadedMessagesAdded", this.#handlePreloadedMessages);
     for (const topic of [...this.#trails.keys()]) {
       this.#removeTrail(topic);
     }
     super.dispose();
   }
+
+  /** The preloaded messages are transforms, which can be older than the poses a trail placed. */
+  #handlePreloadedMessages = (oldestReceiveTime: bigint): void => {
+    for (const { trail } of this.#trails.values()) {
+      trail.transformsAdded(oldestReceiveTime);
+    }
+  };
 
   #handlePoseStamped = (messageEvent: PartialMessageEvent<PoseStamped>): void => {
     const poseMessage = normalizePoseStamped(messageEvent.message);
@@ -560,6 +575,7 @@ export class Poses extends SceneExtension<PoseRenderable> {
         line,
         lineSettings: undefined,
         cancelBackfill: undefined,
+        backfillDeferred: false,
       };
       this.#trails.set(topic, topicTrail);
       // A trail is created after a seek or when it is switched on, when it holds no earlier poses.
@@ -586,6 +602,7 @@ export class Poses extends SceneExtension<PoseRenderable> {
   #backfillTrail(topic: string, topicTrail: TopicTrail, decayTime: number): void {
     topicTrail.cancelBackfill?.();
     topicTrail.cancelBackfill = undefined;
+    topicTrail.backfillDeferred = false;
 
     const subscribeMessageRange = this.renderer.subscribeMessageRange;
     const topicInfo = this.renderer.topicsByName?.get(topic);
@@ -596,11 +613,17 @@ export class Poses extends SceneExtension<PoseRenderable> {
     // Without preloading, a seek leaves only the transforms at the seek time, which would place
     // every earlier pose of another frame as if it were received now. Such a trail accumulates
     // from the seek instead.
-    const frameId = this.renderables.get(topic)?.userData.frameId;
-    const fixedFrameId = this.renderer.fixedFrameId;
     const transformsPreloaded = this.renderer.config.scene.transforms?.enablePreloading === true;
-    if (!transformsPreloaded && fixedFrameId != undefined && frameId !== fixedFrameId) {
-      return;
+    if (!transformsPreloaded) {
+      const fixedFrameId = this.renderer.fixedFrameId;
+      if (fixedFrameId == undefined) {
+        // The first poses after loading are handled before the frame that sets the fixed frame.
+        topicTrail.backfillDeferred = true;
+        return;
+      }
+      if (this.renderables.get(topic)?.userData.frameId !== fixedFrameId) {
+        return;
+      }
     }
 
     const end = this.renderer.currentTime;

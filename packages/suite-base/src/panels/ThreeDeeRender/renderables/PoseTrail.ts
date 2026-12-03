@@ -16,6 +16,11 @@ export type PoseTrailPoint = {
 type TrailEntry = PoseTrailPoint & {
   /** `position` in the trail's fixed frame; undefined until a transform to it is available. */
   fixedPosition: Point | undefined;
+  /**
+   * Whether the next update looks the pose up even once it is older than SETTLE_TIME, because it
+   * has not been placed yet or transforms that can move it arrived after it was.
+   */
+  stale: boolean;
 };
 
 const tempInput = makePose();
@@ -23,7 +28,8 @@ const tempOutput = makePose();
 
 /**
  * How long after its receive time a pose is looked up again on every update. The transforms around
- * a pose's message time can arrive after the pose, and only then is its position final.
+ * a pose's message time can arrive after the pose, and only then is its position final. Transforms
+ * that arrive later still, like preloaded ones, are reported with `transformsAdded()`.
  */
 const SETTLE_TIME = 1_000_000_000n;
 
@@ -41,8 +47,8 @@ export class PoseTrail {
   #fixedFrameId: AnyFrameId | undefined;
   #linePoints: Point[] = [];
   #changed = false;
-  /** The number of entries without a `fixedPosition`. */
-  #unresolvedCount = 0;
+  /** The number of stale entries. */
+  #staleCount = 0;
 
   public size(): number {
     return this.#entries.length;
@@ -69,8 +75,8 @@ export class PoseTrail {
         return;
       }
     }
-    entries.splice(index, 0, { ...point, fixedPosition: undefined });
-    this.#unresolvedCount++;
+    entries.splice(index, 0, { ...point, fixedPosition: undefined, stale: true });
+    this.#staleCount++;
     this.#changed = true;
   }
 
@@ -79,8 +85,8 @@ export class PoseTrail {
     const count = firstIndexAfter(this.#entries, expireTime - 1n);
     if (count > 0) {
       for (const entry of this.#entries.splice(0, count)) {
-        if (!entry.fixedPosition) {
-          this.#unresolvedCount--;
+        if (entry.stale) {
+          this.#staleCount--;
         }
       }
       this.#changed = true;
@@ -88,8 +94,28 @@ export class PoseTrail {
   }
 
   /**
-   * Resolves the positions not yet in `fixedFrameId`, looks up the poses received within
-   * `SETTLE_TIME` before `currentTime` again, and rebuilds `linePoints`.
+   * Makes the poses that transforms received at or after `receiveTime` can move stale. Those are
+   * the poses received after it, and up to SETTLE_TIME before it, since the transforms on either
+   * side of a pose's message time place it.
+   */
+  public transformsAdded(receiveTime: bigint): void {
+    const entries = this.#entries;
+    for (
+      let i = firstIndexAfter(entries, receiveTime - SETTLE_TIME - 1n);
+      i < entries.length;
+      i++
+    ) {
+      const entry = entries[i]!;
+      if (!entry.stale) {
+        entry.stale = true;
+        this.#staleCount++;
+      }
+    }
+  }
+
+  /**
+   * Looks up the stale poses and those received within `SETTLE_TIME` before `currentTime` in
+   * `fixedFrameId`, and rebuilds `linePoints`.
    * @returns Whether `linePoints` changed since the last call.
    */
   public update(
@@ -102,8 +128,9 @@ export class PoseTrail {
       this.#fixedFrameId = fixedFrameId;
       for (const entry of entries) {
         entry.fixedPosition = undefined;
+        entry.stale = true;
       }
-      this.#unresolvedCount = entries.length;
+      this.#staleCount = entries.length;
       this.#changed = true;
     }
 
@@ -115,8 +142,8 @@ export class PoseTrail {
     for (; i >= 0 && entries[i]!.receiveTime >= settleTime; i--) {
       this.#resolve(entries[i]!, transformTree, fixedFrameId, unreachableFrameIds);
     }
-    for (let j = 0; j <= i && this.#unresolvedCount > 0; j++) {
-      if (!entries[j]!.fixedPosition) {
+    for (let j = 0; j <= i && this.#staleCount > 0; j++) {
+      if (entries[j]!.stale) {
         this.#resolve(entries[j]!, transformTree, fixedFrameId, unreachableFrameIds);
       }
     }
@@ -163,9 +190,12 @@ export class PoseTrail {
       return;
     }
     const resolved = output.position;
+    if (entry.stale) {
+      entry.stale = false;
+      this.#staleCount--;
+    }
     if (!entry.fixedPosition) {
       entry.fixedPosition = { x: resolved.x, y: resolved.y, z: resolved.z };
-      this.#unresolvedCount--;
       this.#changed = true;
     } else if (
       entry.fixedPosition.x !== resolved.x ||

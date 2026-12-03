@@ -78,6 +78,12 @@ export type RendererEvents = {
   topicsChanged: (renderer: IRenderer) => void;
   resetViewChanged: (renderer: IRenderer) => void;
   resetAllFramesCursor: (renderer: IRenderer) => void;
+  /**
+   * Fired when preloaded messages up to the current time were added, before the frame that
+   * handles them, with the receive time of the oldest one. After a seek they reach back past
+   * messages already handled.
+   */
+  preloadedMessagesAdded: (oldestReceiveTime: bigint, renderer: IRenderer) => void;
   hudItemsChanged: (renderer: IRenderer) => void;
   clearPreloadBuffer: (renderer: IRenderer) => void;
 };

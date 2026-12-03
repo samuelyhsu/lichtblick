@@ -151,6 +151,29 @@ describe("PoseTrail", () => {
     expect(xs(trail)).toEqual([21]);
   });
 
+  it("looks up settled poses again once transforms received around them are added", () => {
+    // GIVEN poses received at 1 s and 10 s, settled with the only transform known, at 0 s
+    const tree = makeTree();
+    tree.addTransform("odom", "map", 0n, new Transform([10, 0, 0], [0, 0, 0, 1]));
+    const trail = new PoseTrail();
+    trail.insert(pointAt(1n * SEC, 1, { frameId: "odom" }));
+    trail.insert(pointAt(10n * SEC, 1, { frameId: "odom" }));
+    trail.update(tree, "map", 100n * SEC);
+    expect(xs(trail)).toEqual([11, 11]);
+
+    // WHEN transforms received at 9 s and 11 s are added late, as preloaded ones are after a seek
+    tree.addTransform("odom", "map", 9n * SEC, new Transform([20, 0, 0], [0, 0, 0, 1]));
+    tree.addTransform("odom", "map", 11n * SEC, new Transform([20, 0, 0], [0, 0, 0, 1]));
+    expect(trail.update(tree, "map", 100n * SEC)).toBe(false);
+    trail.transformsAdded(9n * SEC);
+    const apply = jest.spyOn(tree, "apply");
+
+    // THEN the pose they surround moves, and the one received long before them is not looked up
+    expect(trail.update(tree, "map", 100n * SEC)).toBe(true);
+    expect(xs(trail)).toEqual([11, 21]);
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
   it("looks up an unreachable frame once per update however many poses it has", () => {
     const tree = makeTree();
     tree.getOrCreateFrame("island");

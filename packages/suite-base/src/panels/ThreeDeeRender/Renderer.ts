@@ -707,6 +707,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
     const hasAddedMessageEvents = messagesToProcess.length > 0;
     if (hasAddedMessageEvents) {
       this.addMessageEventBatch(messagesToProcess);
+      this.emit("preloadedMessagesAdded", toNanoSec(messagesToProcess[0]!.receiveTime), this);
     }
 
     // want to avoid setting anything if nothing has changed

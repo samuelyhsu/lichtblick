@@ -68,6 +68,23 @@ function poseEvent(sec: number, x: number, frameId = "map"): MessageEvent {
   };
 }
 
+/** A preloaded transform from map to odom, received at its stamp. */
+function odomTransformEvent(sec: number, x: number): MessageEvent {
+  return {
+    topic: "/tf",
+    schemaName: "foxglove.FrameTransform",
+    receiveTime: { sec, nsec: 0 },
+    sizeInBytes: 0,
+    message: {
+      timestamp: { sec, nsec: 0 },
+      parent_frame_id: "map",
+      child_frame_id: "odom",
+      translation: { x, y: 0, z: 0 },
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+    },
+  };
+}
+
 function trailXs(poses: Poses): number[] | undefined {
   const line = poses.children.find((child) => child instanceof RenderableLineStrip);
   return line?.userData.marker.points.map((point) => point.x);
@@ -298,6 +315,18 @@ describe("Poses", () => {
         expect(subscribeMessageRange).not.toHaveBeenCalled();
       });
 
+      it("does not backfill a pose handled before the first frame set the fixed frame", () => {
+        // GIVEN map as the parent of odom, before any frame set the fixed frame
+        setTopicSettings({ visible: true, decayTime: 2 });
+        renderer.addTransform("map", "odom", 0n, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0, w: 1 });
+
+        // WHEN an odom pose arrives in the first frame, which makes map the fixed frame
+        renderAt(3, [poseEvent(3, 3, "odom")]);
+
+        // THEN the trail is not backfilled, as for any pose outside the fixed frame
+        expect(subscribeMessageRange).not.toHaveBeenCalled();
+      });
+
       it("backfills with transform preloading", () => {
         renderer.updateConfig((draft) => {
           draft.scene.transforms = { enablePreloading: true };
@@ -307,6 +336,26 @@ describe("Poses", () => {
         renderOdomPose();
 
         expect(subscribeMessageRange).toHaveBeenCalledTimes(1);
+      });
+
+      it("places settled poses again with preloaded transforms read after them", () => {
+        // GIVEN an odom pose settled with the only transform known, at 0 s, as after a seek past
+        // the transforms preloaded so far
+        renderer.updateConfig((draft) => {
+          draft.scene.transforms = { enablePreloading: true };
+        });
+        setTopicSettings({ visible: true, decayTime: 30 });
+        renderer.addTransform("map", "odom", 0n, { x: 10, y: 0, z: 0 }, { x: 0, y: 0, z: 0, w: 1 });
+        renderAt(1);
+        renderAt(20, [poseEvent(5, 1, "odom")]);
+        expect(trailXs(poses)).toEqual([11]);
+
+        // WHEN the preloaded transforms around it are read
+        renderer.handleAllFramesMessages([odomTransformEvent(4, 20), odomTransformEvent(6, 20)]);
+        renderAt(20);
+
+        // THEN the pose is placed with them
+        expect(trailXs(poses)).toEqual([21]);
       });
     });
 
