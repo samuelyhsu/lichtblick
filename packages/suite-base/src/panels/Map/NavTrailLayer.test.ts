@@ -7,7 +7,8 @@ import { LatLngBounds, LatLngExpression, Map as LeafMap, Point, latLng } from "l
 
 import { NavTrailLayer } from "@lichtblick/suite-base/panels/Map/NavTrailLayer";
 import { PointMarker } from "@lichtblick/suite-base/panels/Map/pointMarkers";
-import { NavSatFixMsg } from "@lichtblick/suite-base/panels/Map/types";
+import { messagePointStyle } from "@lichtblick/suite-base/panels/Map/pointStyle";
+import { NavSatFixMsg, PointStyle } from "@lichtblick/suite-base/panels/Map/types";
 import { MessageEvent } from "@lichtblick/suite-base/players/types";
 import MessageEventBuilder from "@lichtblick/suite-base/testing/builders/MessageEventBuilder";
 
@@ -20,8 +21,14 @@ describe("NavTrailLayer", () => {
     },
   } as unknown as LeafMap;
 
-  const eventAt = (longitude: number): MessageEvent<NavSatFixMsg> =>
-    MessageEventBuilder.messageEvent<NavSatFixMsg>({ message: { latitude: 0.5, longitude } });
+  const fallbackStyle: PointStyle = { color: "#ff0000", hoverColor: "#aa0000", opacity: 1 };
+  const GREEN = { r: 0.1, g: 0.7, b: 0.2, a: 0.8 };
+  const BLUE = { r: 0.2, g: 0.5, b: 0.9, a: 1 };
+
+  const eventAt = (longitude: number, color?: NavSatFixMsg["color"]): MessageEvent<NavSatFixMsg> =>
+    MessageEventBuilder.messageEvent<NavSatFixMsg>({
+      message: { latitude: 0.5, longitude, color },
+    });
 
   const setup = (events: MessageEvent<NavSatFixMsg>[]) => {
     const onHover = jest.fn();
@@ -29,14 +36,17 @@ describe("NavTrailLayer", () => {
       map,
       bounds: new LatLngBounds([0, 0], [1, 1]),
       events,
-      color: "#ff0000",
-      hoverColor: "#aa0000",
+      fallbackStyle,
       onHover,
     });
     const markers = () => trail.layer.getLayers() as PointMarker[];
     const shownEvents = () => markers().map((marker) => marker.messageEvent);
-    return { trail, onHover, markers, shownEvents };
+    const drawnStyles = () =>
+      markers().map(({ options }) => ({ color: options.fillColor, opacity: options.fillOpacity }));
+    return { trail, onHover, markers, shownEvents, drawnStyles };
   };
+
+  const drawnAs = (style: PointStyle) => ({ color: style.color, opacity: style.opacity });
 
   it("shows a marker for each event in the range", () => {
     const events = [eventAt(0.1), eventAt(0.2), eventAt(0.3), eventAt(0.4)];
@@ -104,5 +114,67 @@ describe("NavTrailLayer", () => {
     trail.setRange(1, 2);
 
     expect(onHover).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("draws an event in its message color and one without a color in the fallback style", () => {
+    const events = [eventAt(0.1, GREEN), eventAt(0.2)];
+    const { trail, drawnStyles } = setup(events);
+
+    trail.setRange(0, 2);
+
+    expect(drawnStyles()).toEqual([
+      drawnAs(messagePointStyle(events[0]!.message)!),
+      drawnAs(fallbackStyle),
+    ]);
+  });
+
+  it("recolors a shared marker when it comes to stand for another event of its pixel", () => {
+    // GIVEN a pixel with a green, a blue and an uncolored event, shown by the green one
+    const events = [eventAt(0.101, GREEN), eventAt(0.102, BLUE), eventAt(0.103)];
+    const { trail, drawnStyles } = setup(events);
+    trail.setRange(0, 3);
+    expect(drawnStyles()).toEqual([drawnAs(messagePointStyle(events[0]!.message)!)]);
+
+    // WHEN the green event leaves the range
+    trail.setRange(1, 3);
+
+    // THEN the marker takes the color of the blue event it now stands for
+    expect(drawnStyles()).toEqual([drawnAs(messagePointStyle(events[1]!.message)!)]);
+
+    // WHEN the blue event leaves as well
+    trail.setRange(2, 3);
+
+    // THEN the marker falls back to the style of the uncolored event
+    expect(drawnStyles()).toEqual([drawnAs(fallbackStyle)]);
+  });
+
+  it("keeps a hovered shared marker highlighted and reported as its new event", () => {
+    // GIVEN a hovered pixel with a green and a blue event, shown by the green one
+    const events = [eventAt(0.101, GREEN), eventAt(0.102, BLUE)];
+    const { trail, onHover, markers } = setup(events);
+    trail.setRange(0, 2);
+    const marker = markers()[0]!;
+    marker.fire("mouseover", undefined, true);
+    expect(onHover).toHaveBeenLastCalledWith(events[0]);
+
+    // WHEN the green event leaves the range
+    trail.setRange(1, 2);
+
+    // THEN the hover shows and reports the blue event
+    expect(marker.options.fillColor).toBe(messagePointStyle(events[1]!.message)!.hoverColor);
+    expect(onHover).toHaveBeenLastCalledWith(events[1]);
+
+    marker.fire("mouseout", undefined, true);
+    expect(marker.options.fillColor).toBe(messagePointStyle(events[1]!.message)!.color);
+  });
+
+  it("does not report a hover when a marker that is not hovered changes its event", () => {
+    const events = [eventAt(0.101, GREEN), eventAt(0.102, BLUE)];
+    const { trail, onHover } = setup(events);
+    trail.setRange(0, 2);
+
+    trail.setRange(1, 2);
+
+    expect(onHover).not.toHaveBeenCalled();
   });
 });

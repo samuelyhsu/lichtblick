@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (C) 2023-2026 Bayerische Motoren Werke Aktiengesellschaft (BMW AG)<lichtblick@bmwgroup.com>
 // SPDX-License-Identifier: MPL-2.0
 
-import { FeatureGroup, LatLngBounds, Map as LeafMap, PathOptions } from "leaflet";
+import { FeatureGroup, LatLngBounds, Map as LeafMap } from "leaflet";
 
-import { POINT_MARKER_RADIUS } from "@lichtblick/suite-base/panels/Map/constants";
 import { MessageEvent } from "@lichtblick/suite-base/players/types";
 
-import { bindPointInteractions, PointMarker } from "./pointMarkers";
-import { NavSatFixMsg } from "./types";
+import { bindPointInteractions, PointInteractions, PointMarker } from "./pointMarkers";
+import { messagePointStyle } from "./pointStyle";
+import { NavSatFixMsg, PointStyle } from "./types";
 
 export type NavTrailLayerArgs = {
   map: LeafMap;
@@ -15,13 +15,16 @@ export type NavTrailLayerArgs = {
   bounds: LatLngBounds;
   /** Sorted by receive time; `setRange()` indexes into it. */
   events: readonly MessageEvent<NavSatFixMsg>[];
-  color: string;
-  hoverColor: string;
+  /** The style of the points whose message carries no color of its own. */
+  fallbackStyle: PointStyle;
   onHover?: (event: MessageEvent<NavSatFixMsg> | undefined) => void;
   onClick?: (event: MessageEvent<NavSatFixMsg>) => void;
 };
 
-/** The events of the range that fall on one screen pixel, which share a single marker. */
+/**
+ * The events of the range that fall on one screen pixel, which share a single marker. The marker
+ * stands for one of them, whose position, hover, click and color it shows.
+ */
 type PixelCell = {
   marker: PointMarker;
   indices: Set<number>;
@@ -37,8 +40,7 @@ export class NavTrailLayer {
   public readonly layer = new FeatureGroup();
 
   readonly #args: NavTrailLayerArgs;
-  readonly #defaultStyle: PathOptions;
-  readonly #forgetHover: (marker: PointMarker) => void;
+  readonly #interactions: PointInteractions;
   readonly #cells = new Map<string, PixelCell>();
   /** The pixel cell of each in-range event inside the bounds. */
   readonly #cellKeyByIndex = new Map<number, string>();
@@ -47,10 +49,7 @@ export class NavTrailLayer {
 
   public constructor(args: NavTrailLayerArgs) {
     this.#args = args;
-    this.#defaultStyle = { stroke: false, color: args.color, fillOpacity: 1 };
-    this.#forgetHover = bindPointInteractions(this.layer, {
-      defaultStyle: this.#defaultStyle,
-      hoverColor: args.hoverColor,
+    this.#interactions = bindPointInteractions(this.layer, {
       onHover: args.onHover,
       onClick: args.onClick,
     });
@@ -90,10 +89,7 @@ export class NavTrailLayer {
         cell.indices.add(index);
         continue;
       }
-      const marker = new PointMarker([latitude, longitude], {
-        ...this.#defaultStyle,
-        radius: POINT_MARKER_RADIUS,
-      });
+      const marker = new PointMarker([latitude, longitude], this.#styleOf(event));
       marker.messageEvent = event;
       marker.addTo(this.layer);
       // Keep the trail under the current-position markers drawn by other layers.
@@ -115,7 +111,7 @@ export class NavTrailLayer {
 
       const [nextIndex] = cell.indices;
       if (nextIndex == undefined) {
-        this.#forgetHover(cell.marker);
+        this.#interactions.markerRemoved(cell.marker);
         this.layer.removeLayer(cell.marker);
         this.#cells.delete(key);
       } else if (cell.marker.messageEvent === events[index]) {
@@ -123,7 +119,13 @@ export class NavTrailLayer {
         const nextEvent = events[nextIndex]!;
         cell.marker.messageEvent = nextEvent;
         cell.marker.setLatLng([nextEvent.message.latitude, nextEvent.message.longitude]);
+        cell.marker.setPointStyle(this.#styleOf(nextEvent));
+        this.#interactions.markerEventChanged(cell.marker);
       }
     }
+  }
+
+  #styleOf(event: MessageEvent<NavSatFixMsg>): PointStyle {
+    return messagePointStyle(event.message) ?? this.#args.fallbackStyle;
   }
 }

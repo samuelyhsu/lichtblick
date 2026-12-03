@@ -77,6 +77,9 @@ export function buildSettingsTree(
               { label: "Automatic", value: "Automatic" },
               { label: "Custom", value: "Custom" },
             ],
+            help: isGeoJSONSchema(topic.schemaName)
+              ? undefined
+              : "Color of the topic's points. A foxglove.LocationFix point that carries its own color is drawn in that color instead.",
           },
           color: coloring
             ? {

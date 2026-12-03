@@ -29,4 +29,15 @@ describe("buildSettingsTree", () => {
 
     expect(tree.general?.fields?.decayTime?.value).toBe(decayTime);
   });
+
+  it("explains that a point's own color overrides the topic coloring, except for GeoJSON", () => {
+    const tree = buildSettingsTree(baseConfig, [
+      { name: "/fix", schemaName: "foxglove.LocationFix" },
+      { name: "/geojson", schemaName: "foxglove.GeoJSON" },
+    ]);
+    const coloringHelp = (topic: string) => tree.topics?.children?.[topic]?.fields?.coloring?.help;
+
+    expect(coloringHelp("/fix")).toMatch(/LocationFix point that carries its own color/);
+    expect(coloringHelp("/geojson")).toBeUndefined();
+  });
 });

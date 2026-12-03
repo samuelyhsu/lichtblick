@@ -40,6 +40,7 @@ import { darkColor, lightColor, lineColors } from "@lichtblick/suite-base/util/p
 
 import { NavTrailLayer } from "./NavTrailLayer";
 import { buildSettingsTree, Config, validateCustomUrl } from "./config";
+import { messagePointStyle } from "./pointStyle";
 import {
   GeoJsonMessage,
   hasFix,
@@ -654,8 +655,11 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
           map,
           bounds: bounds ?? map.getBounds(),
           events,
-          color: lightColor(topicLayer.baseColor),
-          hoverColor: darkColor(topicLayer.baseColor),
+          fallbackStyle: {
+            color: lightColor(topicLayer.baseColor),
+            hoverColor: darkColor(topicLayer.baseColor),
+            opacity: 1,
+          },
           onHover: trailLayerInputs.onHover,
           onClick: trailLayerInputs.onClick,
         });
@@ -688,8 +692,11 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
         map: currentMap,
         navSatMessageEvents: noFixEvents,
         bounds: filterBounds ?? currentMap.getBounds(),
-        color: darkColor(topicLayer.baseColor),
-        hoverColor: darkColor(topicLayer.baseColor),
+        fallbackStyle: {
+          color: darkColor(topicLayer.baseColor),
+          hoverColor: darkColor(topicLayer.baseColor),
+          opacity: 1,
+        },
         showAccuracy: true,
       });
 
@@ -697,8 +704,11 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
         map: currentMap,
         navSatMessageEvents: fixEvents,
         bounds: filterBounds ?? currentMap.getBounds(),
-        color: topicLayer.baseColor,
-        hoverColor: darkColor(topicLayer.baseColor),
+        fallbackStyle: {
+          color: topicLayer.baseColor,
+          hoverColor: darkColor(topicLayer.baseColor),
+          opacity: 1,
+        },
         showAccuracy: true,
       });
 
@@ -743,11 +753,13 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
 
     const topicLayer = topicLayers.get(event.topic);
 
+    // Drawn like the hovered point of the event.
+    const messageStyle = messagePointStyle(event.message);
     const marker = new CircleMarker([event.message.latitude, event.message.longitude], {
       radius: POINT_MARKER_RADIUS,
-      color: topicLayer ? darkColor(topicLayer.baseColor) : undefined,
+      color: messageStyle?.hoverColor ?? (topicLayer ? darkColor(topicLayer.baseColor) : undefined),
       stroke: false,
-      fillOpacity: 1,
+      fillOpacity: messageStyle?.opacity ?? 1,
       interactive: false,
     });
 

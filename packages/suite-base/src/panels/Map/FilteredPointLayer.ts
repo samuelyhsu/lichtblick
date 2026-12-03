@@ -4,25 +4,20 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
-import { FeatureGroup, PathOptions, Ellipse } from "leaflet";
-
-import { POINT_MARKER_RADIUS } from "@lichtblick/suite-base/panels/Map/constants";
+import { FeatureGroup, Ellipse } from "leaflet";
 
 import "leaflet-ellipse";
 import { getAccuracy } from "./getAccuracy";
 import { bindPointInteractions, PointMarker } from "./pointMarkers";
+import { messagePointStyle } from "./pointStyle";
 import { FilteredPointLayerArgs } from "./types";
 
 /**
- * Create a leaflet LayerGroup with filtered points
+ * Create a leaflet LayerGroup with the current-position points. A point in its message's own color
+ * gets a ring in the darker shade of that color, since its trail points share the color.
  */
 function FilteredPointLayer(args: FilteredPointLayerArgs): FeatureGroup {
   const { navSatMessageEvents: points, bounds, map } = args;
-  const defaultStyle: PathOptions = {
-    stroke: false,
-    color: args.color,
-    fillOpacity: 1,
-  };
 
   const markersLayer = new FeatureGroup();
 
@@ -50,7 +45,11 @@ function FilteredPointLayer(args: FilteredPointLayerArgs): FeatureGroup {
 
     (sparse2d[x] = sparse2d[x] ?? [])[y] = true;
 
-    const marker = new PointMarker([lat, lon], { ...defaultStyle, radius: POINT_MARKER_RADIUS });
+    const messageStyle = messagePointStyle(messageEvent.message);
+    const style = messageStyle
+      ? { ...messageStyle, outlineColor: messageStyle.hoverColor }
+      : args.fallbackStyle;
+    const marker = new PointMarker([lat, lon], style);
     marker.messageEvent = messageEvent;
     marker.addTo(markersLayer);
 
@@ -58,8 +57,8 @@ function FilteredPointLayer(args: FilteredPointLayerArgs): FeatureGroup {
       const accuracy = getAccuracy(messageEvent.message);
       if (accuracy != undefined) {
         const accuracyMarker = new Ellipse([lat, lon], accuracy.radii, accuracy.tilt, {
-          color: args.color,
-          fillOpacity: 0.2,
+          color: style.color,
+          fillOpacity: 0.2 * style.opacity,
           stroke: false,
         });
         accuracyMarker.addTo(markersLayer);
@@ -68,8 +67,6 @@ function FilteredPointLayer(args: FilteredPointLayerArgs): FeatureGroup {
   }
 
   bindPointInteractions(markersLayer, {
-    defaultStyle,
-    hoverColor: args.hoverColor,
     onHover: args.onHover,
     onClick: args.onClick,
   });

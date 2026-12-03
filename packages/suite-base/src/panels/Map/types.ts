@@ -49,17 +49,34 @@ export type NavSatFixMsg = {
   status?: { status: NavSatFixStatus; service: NavSatFixService };
   position_covariance?: Matrix3x3;
   position_covariance_type?: NavSatFixPositionCovarianceType;
+  /**
+   * Only foxglove.LocationFix has it, with channels in [0, 1]; protobuf decoding gives null when it
+   * is unset. `messagePointStyle()` decides when it applies.
+   */
+  color?: { r: number; g: number; b: number; a: number } | null;
 };
 
 export type MapPanelMessage =
   | MessageEvent<FoxgloveMessages["foxglove.GeoJSON"]>
   | MessageEvent<NavSatFixMsg>;
 
+/** How a NavSatFix point is drawn. */
+export type PointStyle = {
+  /** CSS color of the point. */
+  color: string;
+  /** Replaces `color` while the point is hovered. */
+  hoverColor: string;
+  /** Fill opacity in (0, 1]. */
+  opacity: number;
+  /** Color of an opaque ring around the point; undefined draws none. */
+  outlineColor?: string;
+};
+
 export type FilteredPointLayerArgs = {
   map: Map;
   bounds: LatLngBounds;
-  color: string;
-  hoverColor: string;
+  /** The style of the points whose message carries no color of its own. */
+  fallbackStyle: PointStyle;
   showAccuracy?: boolean;
   navSatMessageEvents: readonly MessageEvent<NavSatFixMsg>[];
   onHover?: (event: MessageEvent<NavSatFixMsg> | undefined) => void;
