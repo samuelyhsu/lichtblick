@@ -45,6 +45,8 @@ jobs:
           repository: ${{ inputs.repository }}
           ref: ${{ inputs.ref }}
           persist-credentials: false
+          # git describe 需要完整历史和 tag
+          fetch-depth: 0
 
       - uses: actions/setup-node@v7
         with:
@@ -55,6 +57,16 @@ jobs:
       - name: Install dependencies
         run: yarn install --immutable
 
+      # 界面版本号取自 package.json；fork 不提交版本改动（上游每次 release 都改这一行，会冲突），
+      # 改为构建时由 git describe 生成，如 1.31.0-234-g437170fa5。
+      # --match 只认上游正式版 tag，避免自建 tag 被当作基准；同步上游新版本时需把新 tag 也推到 fork
+      - name: Stamp version
+        run: |
+          version=$(git describe --tags --match 'v[0-9]*' --abbrev=9 | sed 's/^v//')
+          jq --arg v "$version" '.version = $v' package.json > package.json.tmp
+          mv package.json.tmp package.json
+          echo "version=$version"
+
       - name: Build web static files
         run: yarn web:build:prod
 
@@ -64,9 +76,9 @@ jobs:
           REPO: ${{ inputs.repository }}
           REF: ${{ inputs.ref }}
         run: |
-          jq -n --arg repo "$REPO" --arg ref "$REF" \
+          jq -n --arg repo "$REPO" --arg ref "$REF" --arg version "$(jq -r .version package.json)" \
             --arg sha "$(git rev-parse HEAD)" --arg built "$(date -u +%FT%TZ)" \
-            '{repo: $repo, ref: $ref, sha: $sha, built: $built}' > web/.webpack/version.json
+            '{repo: $repo, ref: $ref, version: $version, sha: $sha, built: $built}' > web/.webpack/version.json
           cat web/.webpack/version.json
 
       - name: Deploy via rsync
