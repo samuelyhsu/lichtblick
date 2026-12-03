@@ -404,15 +404,27 @@ export class PlotCoordinator extends EventEmitter<PlotCoordinatorEventTypes> {
     return await this.datasetsBuilder.getCsvData();
   }
 
+  /**
+   * Whether the x-axis window ends at the current playback time: a timestamp plot with a fixed
+   * x-axis range (followingViewWidth) and a known playback time, that the user has not
+   * zoomed/panned and that is not synced to another plot's x-axis.
+   */
+  public isFollowingCurrentTime(): boolean {
+    return this.getFollowModeXMax() != undefined && !this.interactionBounds && !this.globalBounds;
+  }
+
+  /** The x-axis max that follow mode asks for, before zoom/pan and sync override it. */
+  private getFollowModeXMax(): number | undefined {
+    return this.isTimeseriesPlot && this.followRange != undefined ? this.currentSeconds : undefined;
+  }
+
   private updateCurrentSeconds(secondsSinceStart: number): void {
     const moved = secondsSinceStart !== this.currentSeconds;
     // Set the time first: queueDispatchRender may start rendering right away and reads it.
     this.currentSeconds = secondsSinceStart;
-    // In follow mode the x-axis window ends at the current time. A source with a fixed range
-    // (file playback) never changes the dataset range, so nothing else would re-render the axis
-    // and it would stay where the panel was first drawn. A zoomed/panned or synced x-axis does not
-    // follow the time, so there is nothing to re-render then.
-    if (this.followRange != undefined && moved && !this.interactionBounds && !this.globalBounds) {
+    // A source with a fixed range (file playback) never changes the dataset range, so nothing else
+    // would re-render the following axis and it would stay where the panel was first drawn.
+    if (moved && this.isFollowingCurrentTime()) {
       this.queueDispatchRender();
     }
   }
@@ -431,11 +443,7 @@ export class PlotCoordinator extends EventEmitter<PlotCoordinatorEventTypes> {
   }
 
   private getXResetBounds(): Partial<Bounds1D> {
-    const currentSecondsIfFollowMode =
-      this.isTimeseriesPlot && this.followRange != undefined && this.currentSeconds != undefined
-        ? this.currentSeconds
-        : undefined;
-    const xMax = currentSecondsIfFollowMode ?? this.configBounds.x.max ?? this.datasetRange?.max;
+    const xMax = this.getFollowModeXMax() ?? this.configBounds.x.max ?? this.datasetRange?.max;
 
     const xMinIfFollowMode =
       this.isTimeseriesPlot && this.followRange != undefined && xMax != undefined
