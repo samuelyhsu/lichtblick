@@ -73,7 +73,12 @@ import {
   SUPPORTED_SERVICE_ENCODINGS,
   ZERO_TIME,
 } from "./constants";
-import { dataTypeToFullName, statusLevelToAlertSeverity } from "./helpers";
+import {
+  dataTypeToFullName,
+  serverStatusAlertId,
+  statusLevelToAlertSeverity,
+  textStatusAlertId,
+} from "./helpers";
 import {
   MessageWriter,
   MessageDefinitionMap,
@@ -395,8 +400,21 @@ export default class FoxgloveWebSocketPlayer implements Player {
           "Server is dropping messages to the client. Check if you are subscribing to large or frequent topics or adjust your server send buffer limit.";
       }
 
-      this.#alerts.addAlert(event.message, alert);
+      // A status with an id replaces the previous one with that id until removeStatus drops it.
+      const alertId =
+        event.id != undefined ? serverStatusAlertId(event.id) : textStatusAlertId(event.message);
+      this.#alerts.addAlert(alertId, alert);
       this.#emitState();
+    });
+
+    this.#client.on("removeStatus", (event) => {
+      let removed = false;
+      for (const statusId of event.statusIds) {
+        removed = this.#alerts.removeAlert(serverStatusAlertId(statusId)) || removed;
+      }
+      if (removed) {
+        this.#emitState();
+      }
     });
 
     this.#client.on("advertise", (newChannels) => {

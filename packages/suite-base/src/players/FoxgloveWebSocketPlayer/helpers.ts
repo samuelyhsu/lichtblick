@@ -13,6 +13,19 @@ export function dataTypeToFullName(dataType: string): string {
   return dataType;
 }
 
+/**
+ * Alert id of the server status with this id. Its prefix and that of `textStatusAlertId()` keep a
+ * server status from replacing one of the player's own alerts or a status of the other kind.
+ */
+export function serverStatusAlertId(statusId: string): string {
+  return `status:${statusId}`;
+}
+
+/** Alert id of a server status without an id, which only its text tells apart. */
+export function textStatusAlertId(message: string): string {
+  return `status-text:${message}`;
+}
+
 export function statusLevelToAlertSeverity(level: StatusLevel): PlayerAlert["severity"] {
   if (level === StatusLevel.INFO) {
     return "info";
