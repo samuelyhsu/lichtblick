@@ -158,6 +158,8 @@ export const threeDee = {
   poseDisplayTypeArrow: "Arrow",
   poseDisplayTypeAxis: "Axis",
   poseDisplayTypeLine: "Line",
+  poseDecayTimeHelp:
+    "Draw a trail through the poses received within this many seconds before the current time. Leave empty or 0 to show only the latest pose.",
 
   // Publish
   publish: "Publish",

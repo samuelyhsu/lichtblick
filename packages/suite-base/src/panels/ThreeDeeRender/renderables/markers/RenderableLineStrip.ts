@@ -66,6 +66,7 @@ export class RenderableLineStrip extends RenderableMarker {
   }
 
   public override dispose(): void {
+    this.#geometry.dispose();
     this.#linePrepass.material.dispose();
     this.#line.material.dispose();
 

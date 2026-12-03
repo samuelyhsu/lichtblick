@@ -16,7 +16,7 @@ export function updatePose(
   transformTree: TransformTree,
   renderFrameId: AnyFrameId,
   fixedFrameId: AnyFrameId,
-  srcFrameId: string,
+  srcFrameId: AnyFrameId,
   dstTime: bigint,
   srcTime: bigint,
 ): boolean {

@@ -280,3 +280,26 @@ export function onlyLastByTopicMessage<T>(msgs: MessageEvent<T>[]): MessageEvent
 
   return list;
 }
+
+/**
+ * Like `onlyLastByTopicMessage`, except that every message is kept for topics where
+ * `keepsAllMessages` returns true, for layers that draw the messages received within a decay time
+ * rather than only the latest one.
+ */
+export function onlyLastByTopicMessageExcept<T>(
+  msgs: MessageEvent<T>[],
+  keepsAllMessages: (topic: string) => boolean,
+): MessageEvent<T>[] {
+  if (msgs.length === 0) {
+    return [];
+  }
+  const result: MessageEvent<T>[] = [];
+  for (const [topic, topicMsgs] of Object.entries(_.groupBy(msgs, (msg) => msg.topic))) {
+    if (keepsAllMessages(topic)) {
+      result.push(...topicMsgs);
+    } else {
+      result.push(topicMsgs[topicMsgs.length - 1]!);
+    }
+  }
+  return result;
+}

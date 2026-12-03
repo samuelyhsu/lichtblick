@@ -1286,4 +1286,52 @@ describe("ThreeDeeRender", () => {
       }).not.toThrow();
     });
   });
+
+  describe("message sampling", () => {
+    it("samples a topic only while its layer has no decay time", async () => {
+      // Given a pose subscription and two visible pose topics, one with a decay time
+      const customRendererInstance = createMockRenderer({
+        schemaSubscriptions: new Map([["geometry_msgs/PoseStamped", [{}]]]),
+      });
+      jest.mocked(Renderer).mockImplementationOnce(() => customRendererInstance as any);
+      const subscribe = jest.fn();
+      const mockContext = createMockContext({
+        subscribe,
+        initialState: {
+          topics: {
+            "/sampled": { visible: true },
+            "/decayed": { visible: true, decayTime: 2 },
+          },
+        },
+      });
+      render(<ThreeDeeRender {...setup({}, mockContext)} />);
+      await waitFor(() => {
+        expect(mockContext.onRender).toBeDefined();
+      });
+
+      // When the topics arrive
+      act(() => {
+        mockContext.onRender!(
+          {
+            topics: [
+              RenderStateBuilder.topic({ name: "/sampled", schemaName: "geometry_msgs/PoseStamped" }),
+              RenderStateBuilder.topic({ name: "/decayed", schemaName: "geometry_msgs/PoseStamped" }),
+            ],
+          },
+          jest.fn(),
+        );
+      });
+
+      // Then the topic with a decay time asks for every message
+      await waitFor(() => {
+        expect(subscribe).toHaveBeenLastCalledWith([
+          expect.objectContaining({ topic: "/decayed", sampling: undefined }),
+          expect.objectContaining({
+            topic: "/sampled",
+            sampling: { mode: "latest-per-render-tick" },
+          }),
+        ]);
+      });
+    });
+  });
 });

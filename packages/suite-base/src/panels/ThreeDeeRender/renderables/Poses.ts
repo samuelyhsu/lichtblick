@@ -10,15 +10,24 @@ import { t } from "i18next";
 import * as _ from "lodash-es";
 import * as THREE from "three";
 
-import { toNanoSec } from "@lichtblick/rostime";
-import { SettingsTreeAction, SettingsTreeFields } from "@lichtblick/suite";
+import Logger from "@lichtblick/log";
+import { fromNanoSec, toNanoSec } from "@lichtblick/rostime";
+import {
+  MessageEvent,
+  SettingsTreeAction,
+  SettingsTreeField,
+  SettingsTreeFields,
+  Topic,
+} from "@lichtblick/suite";
 import type { RosValue } from "@lichtblick/suite-base/players/types";
 
 import { Axis, AXIS_LENGTH } from "./Axis";
+import { PoseTrail, PoseTrailPoint } from "./PoseTrail";
+import { decayTimeField } from "./pointExtensionUtils";
 import type { AnyRendererSubscription, IRenderer } from "../IRenderer";
 import { BaseUserData, Renderable } from "../Renderable";
 import {
-  onlyLastByTopicMessage,
+  onlyLastByTopicMessageExcept,
   PartialMessage,
   PartialMessageEvent,
   SceneExtension,
@@ -43,12 +52,17 @@ import {
   POSE_STAMPED_DATATYPES,
   PoseWithCovariance,
   ColorRGBA,
+  Point,
 } from "../ros";
-import { BaseSettings, PRECISION_DISTANCE } from "../settings";
+import { BaseSettings, fieldLineWidth, PRECISION_DISTANCE } from "../settings";
 import { topicIsConvertibleToSchema } from "../topicIsConvertibleToSchema";
-import { makePose } from "../transforms";
+import { AnyFrameId, makePose } from "../transforms";
+import { updatePose } from "../updatePose";
 import { RenderableArrow } from "./markers/RenderableArrow";
+import { RenderableLineStrip } from "./markers/RenderableLineStrip";
 import { RenderableSphere } from "./markers/RenderableSphere";
+
+const log = Logger.getLogger(__filename);
 
 type DisplayType = "axis" | "arrow";
 
@@ -56,9 +70,17 @@ export type LayerSettingsPose = BaseSettings & {
   type: DisplayType;
   axisScale: number;
   arrowScale: [number, number, number];
+  /** Color of the arrow, and of the trail line when `decayTime` is set. */
   color: string;
   showCovariance: boolean;
   covarianceColor: string;
+  /**
+   * Seconds before the current time, by receive time, whose poses are drawn as a trail line
+   * ending at the latest pose; 0 draws only the latest pose.
+   */
+  decayTime: number;
+  /** Width of the trail line. */
+  lineWidth: number;
 };
 
 const DEFAULT_TYPE: DisplayType = "axis";
@@ -67,6 +89,8 @@ const DEFAULT_ARROW_SCALE: THREE.Vector3Tuple = [1, 0.15, 0.15];
 const DEFAULT_COLOR = { r: 124 / 255, g: 107 / 255, b: 1, a: 1 };
 const DEFAULT_SHOW_COVARIANCE = true;
 const DEFAULT_COVARIANCE_COLOR = { r: 198 / 255, g: 107 / 255, b: 1, a: 0.25 };
+const DEFAULT_DECAY_TIME = 0;
+const DEFAULT_LINE_WIDTH = 0.2;
 
 const DEFAULT_COLOR_STR = rgbaToCssString(DEFAULT_COLOR);
 const DEFAULT_COVARIANCE_COLOR_STR = rgbaToCssString(DEFAULT_COVARIANCE_COLOR);
@@ -79,7 +103,15 @@ const DEFAULT_SETTINGS: LayerSettingsPose = {
   color: DEFAULT_COLOR_STR,
   showCovariance: DEFAULT_SHOW_COVARIANCE,
   covarianceColor: DEFAULT_COVARIANCE_COLOR_STR,
+  decayTime: DEFAULT_DECAY_TIME,
+  lineWidth: DEFAULT_LINE_WIDTH,
 };
+
+const ALL_POSE_DATATYPES = new Set<string>([
+  ...POSE_STAMPED_DATATYPES,
+  ...POSE_IN_FRAME_DATATYPES,
+  ...POSE_WITH_COVARIANCE_STAMPED_DATATYPES,
+]);
 
 export type PoseUserData = BaseUserData & {
   settings: LayerSettingsPose;
@@ -104,33 +136,55 @@ export class PoseRenderable extends Renderable<PoseUserData> {
   }
 }
 
+/** The line through a topic's recent poses; clicking it would only show the internal marker. */
+class PoseTrailLine extends RenderableLineStrip {
+  public override readonly pickable = false;
+}
+
+type TopicTrail = {
+  trail: PoseTrail;
+  line: PoseTrailLine;
+  /** The settings `line` was last drawn with. */
+  lineSettings: LayerSettingsPose | undefined;
+  cancelBackfill: (() => void) | undefined;
+};
+
 export class Poses extends SceneExtension<PoseRenderable> {
   public static extensionId = "foxglove.Poses";
+
+  #trails = new Map<string, TopicTrail>();
+
   public constructor(renderer: IRenderer, name: string = Poses.extensionId) {
     super(name, renderer);
   }
 
   public override getSubscriptions(): readonly AnyRendererSubscription[] {
+    const filterQueue = this.#filterQueue.bind(this);
     return [
       {
         type: "schema",
         schemaNames: POSE_STAMPED_DATATYPES,
-        subscription: { handler: this.#handlePoseStamped, filterQueue: onlyLastByTopicMessage },
+        subscription: { handler: this.#handlePoseStamped, filterQueue },
       },
       {
         type: "schema",
         schemaNames: POSE_IN_FRAME_DATATYPES,
-        subscription: { handler: this.#handlePoseInFrame, filterQueue: onlyLastByTopicMessage },
+        subscription: { handler: this.#handlePoseInFrame, filterQueue },
       },
       {
         type: "schema",
         schemaNames: POSE_WITH_COVARIANCE_STAMPED_DATATYPES,
-        subscription: {
-          handler: this.#handlePoseWithCovariance,
-          filterQueue: onlyLastByTopicMessage,
-        },
+        subscription: { handler: this.#handlePoseWithCovariance, filterQueue },
       },
     ];
+  }
+
+  #filterQueue<T>(msgs: MessageEvent<T>[]): MessageEvent<T>[] {
+    // A trail needs every pose, not only the last one of each frame.
+    return onlyLastByTopicMessageExcept(msgs, (topic) => {
+      const userSettings = (this.renderer.config.topics[topic] ?? {}) as Partial<LayerSettingsPose>;
+      return (userSettings.decayTime ?? DEFAULT_DECAY_TIME) > 0;
+    });
   }
 
   public override settingsNodes(): SettingsTreeEntry[] {
@@ -148,6 +202,12 @@ export class Poses extends SceneExtension<PoseRenderable> {
       }
       const config = (configTopics[topic.name] ?? {}) as Partial<LayerSettingsPose>;
       const type = config.type ?? DEFAULT_TYPE;
+      const decayTime = config.decayTime ?? DEFAULT_DECAY_TIME;
+      const colorField: SettingsTreeField = {
+        label: t("threeDee:color"),
+        input: "rgba",
+        value: config.color ?? DEFAULT_COLOR_STR,
+      };
 
       const fields: SettingsTreeFields = {
         type: {
@@ -178,11 +238,7 @@ export class Poses extends SceneExtension<PoseRenderable> {
           precision: PRECISION_DISTANCE,
           value: config.arrowScale ?? DEFAULT_ARROW_SCALE,
         };
-        fields["color"] = {
-          label: t("threeDee:color"),
-          input: "rgba",
-          value: config.color ?? DEFAULT_COLOR_STR,
-        };
+        fields["color"] = colorField;
       }
 
       if (isPoseWithCovarianceStamped) {
@@ -200,6 +256,22 @@ export class Poses extends SceneExtension<PoseRenderable> {
             input: "rgba",
             value: covarianceColor,
           };
+        }
+      }
+
+      fields["decayTime"] = {
+        ...decayTimeField(config.decayTime),
+        help: t("threeDee:poseDecayTimeHelp"),
+      };
+      if (decayTime > 0) {
+        fields["lineWidth"] = fieldLineWidth(
+          t("threeDee:lineWidth"),
+          config.lineWidth,
+          DEFAULT_LINE_WIDTH,
+        );
+        // Arrows already show the color field above.
+        if (type === "axis") {
+          fields["color"] = colorField;
         }
       }
 
@@ -230,6 +302,7 @@ export class Poses extends SceneExtension<PoseRenderable> {
     const topicName = path[1]!;
     const renderable = this.renderables.get(topicName);
     if (renderable) {
+      const prevDecayTime = renderable.userData.settings.decayTime;
       const settings = this.renderer.config.topics[topicName];
       this.#updatePoseRenderable(
         renderable,
@@ -238,8 +311,59 @@ export class Poses extends SceneExtension<PoseRenderable> {
         renderable.userData.receiveTime,
         { ...DEFAULT_SETTINGS, ...settings },
       );
+      this.#updateTrailForSettings(renderable, prevDecayTime);
     }
   };
+
+  public override startFrame(
+    currentTime: bigint,
+    renderFrameId: AnyFrameId,
+    fixedFrameId: AnyFrameId,
+  ): void {
+    super.startFrame(currentTime, renderFrameId, fixedFrameId);
+
+    for (const [topic, topicTrail] of this.#trails) {
+      const settings = this.renderables.get(topic)?.userData.settings;
+      if (settings?.visible !== true || settings.decayTime <= 0) {
+        this.#removeTrail(topic);
+        continue;
+      }
+
+      const { trail, line } = topicTrail;
+      trail.expire(currentTime - BigInt(Math.round(settings.decayTime * 1e9)));
+      const pointsChanged = trail.update(this.renderer.transformTree, fixedFrameId, currentTime);
+      if (pointsChanged || topicTrail.lineSettings !== settings) {
+        line.update(createTrailMarker(trail.linePoints(), settings), undefined);
+        topicTrail.lineSettings = settings;
+      }
+
+      // The trail is resolved into the fixed frame, so only the fixed frame has to be placed in the
+      // render frame. A missing transform is reported by the pose itself in super.startFrame().
+      updatePose(
+        line,
+        this.renderer.transformTree,
+        renderFrameId,
+        fixedFrameId,
+        fixedFrameId,
+        currentTime,
+        currentTime,
+      );
+    }
+  }
+
+  public override removeAllRenderables(): void {
+    for (const topic of [...this.#trails.keys()]) {
+      this.#removeTrail(topic);
+    }
+    super.removeAllRenderables();
+  }
+
+  public override dispose(): void {
+    for (const topic of [...this.#trails.keys()]) {
+      this.#removeTrail(topic);
+    }
+    super.dispose();
+  }
 
   #handlePoseStamped = (messageEvent: PartialMessageEvent<PoseStamped>): void => {
     const poseMessage = normalizePoseStamped(messageEvent.message);
@@ -299,6 +423,13 @@ export class Poses extends SceneExtension<PoseRenderable> {
       receiveTime,
       renderable.userData.settings,
     );
+
+    const { settings } = renderable.userData;
+    if (settings.visible && settings.decayTime > 0) {
+      this.#getOrCreateTrail(topic, settings.decayTime).trail.insert(
+        this.#trailPoint(poseMessage, receiveTime),
+      );
+    }
   }
 
   #updatePoseRenderable(
@@ -392,6 +523,178 @@ export class Poses extends SceneExtension<PoseRenderable> {
       renderable.userData.pose = poseMessage.pose;
     }
   }
+
+  #updateTrailForSettings(renderable: PoseRenderable, prevDecayTime: number): void {
+    const { topic, settings, poseMessage, receiveTime } = renderable.userData;
+    if (!settings.visible || settings.decayTime <= 0) {
+      this.#removeTrail(topic);
+      return;
+    }
+    const existing = this.#trails.get(topic);
+    if (existing) {
+      // A shorter window only drops poses, which startFrame() does; a longer one reaches back
+      // past the poses the trail kept.
+      if (settings.decayTime > prevDecayTime) {
+        this.#backfillTrail(topic, existing, settings.decayTime);
+      }
+      return;
+    }
+    // Start from the pose already shown, which a backfill does not always deliver.
+    this.#getOrCreateTrail(topic, settings.decayTime).trail.insert(
+      this.#trailPoint(poseMessage, receiveTime),
+    );
+  }
+
+  #getOrCreateTrail(topic: string, decayTime: number): TopicTrail {
+    let topicTrail = this.#trails.get(topic);
+    if (!topicTrail) {
+      const line = new PoseTrailLine(
+        topic,
+        createTrailMarker([], DEFAULT_SETTINGS),
+        undefined,
+        this.renderer,
+      );
+      this.add(line);
+      topicTrail = {
+        trail: new PoseTrail(),
+        line,
+        lineSettings: undefined,
+        cancelBackfill: undefined,
+      };
+      this.#trails.set(topic, topicTrail);
+      // A trail is created after a seek or when it is switched on, when it holds no earlier poses.
+      this.#backfillTrail(topic, topicTrail, decayTime);
+    }
+    return topicTrail;
+  }
+
+  #removeTrail(topic: string): void {
+    const topicTrail = this.#trails.get(topic);
+    if (!topicTrail) {
+      return;
+    }
+    topicTrail.cancelBackfill?.();
+    this.remove(topicTrail.line);
+    topicTrail.line.dispose();
+    this.#trails.delete(topic);
+  }
+
+  /**
+   * Reads the poses received within `decayTime` before the current time into the trail, since live
+   * playback only delivers poses from now on.
+   */
+  #backfillTrail(topic: string, topicTrail: TopicTrail, decayTime: number): void {
+    topicTrail.cancelBackfill?.();
+    topicTrail.cancelBackfill = undefined;
+
+    const subscribeMessageRange = this.renderer.subscribeMessageRange;
+    const topicInfo = this.renderer.topicsByName?.get(topic);
+    if (!subscribeMessageRange || !topicInfo) {
+      return;
+    }
+
+    // Without preloading, a seek leaves only the transforms at the seek time, which would place
+    // every earlier pose of another frame as if it were received now. Such a trail accumulates
+    // from the seek instead.
+    const frameId = this.renderables.get(topic)?.userData.frameId;
+    const fixedFrameId = this.renderer.fixedFrameId;
+    const transformsPreloaded = this.renderer.config.scene.transforms?.enablePreloading === true;
+    if (!transformsPreloaded && fixedFrameId != undefined && frameId !== fixedFrameId) {
+      return;
+    }
+
+    const end = this.renderer.currentTime;
+    const start = end - BigInt(Math.round(decayTime * 1e9));
+    // The iterator may still yield a batch that was in flight when the read was cancelled.
+    let cancelled = false;
+    const cancelRead = subscribeMessageRange({
+      topic,
+      convertTo: poseConvertTo(topicInfo),
+      start: fromNanoSec(start > 0n ? start : 0n),
+      end: fromNanoSec(end),
+      onNewRangeIterator: async (batches) => {
+        for await (const batch of batches) {
+          if (cancelled) {
+            return;
+          }
+          for (const event of batch) {
+            const poseMessage = normalizeToPoseStamped(event);
+            if (poseMessage) {
+              topicTrail.trail.insert(
+                this.#trailPoint(poseMessage, toNanoSec(event.receiveTime)),
+              );
+            }
+          }
+          this.renderer.queueAnimationFrame();
+        }
+      },
+    });
+    topicTrail.cancelBackfill = () => {
+      cancelled = true;
+      cancelRead();
+    };
+  }
+
+  #trailPoint(
+    poseMessage: PoseStamped | PoseWithCovarianceStamped,
+    receiveTime: bigint,
+  ): PoseTrailPoint {
+    const pose = "covariance" in poseMessage.pose ? poseMessage.pose.pose : poseMessage.pose;
+    return {
+      receiveTime,
+      messageTime: toNanoSec(poseMessage.header.stamp),
+      frameId: this.renderer.normalizeFrameId(poseMessage.header.frame_id),
+      position: pose.position,
+    };
+  }
+}
+
+/**
+ * The schema to read a topic's range in: its own if it is a pose, else the first pose schema it
+ * converts to, mirroring how the panel subscribes to it.
+ */
+function poseConvertTo(topic: Topic): string | undefined {
+  if (ALL_POSE_DATATYPES.has(topic.schemaName)) {
+    return undefined;
+  }
+  return topic.convertibleTo?.find((schemaName) => ALL_POSE_DATATYPES.has(schemaName));
+}
+
+function normalizeToPoseStamped(
+  event: MessageEvent,
+): PoseStamped | PoseWithCovarianceStamped | undefined {
+  const { schemaName, message } = event;
+  if (POSE_STAMPED_DATATYPES.has(schemaName)) {
+    return normalizePoseStamped(message as PartialMessage<PoseStamped>);
+  }
+  if (POSE_IN_FRAME_DATATYPES.has(schemaName)) {
+    return normalizePoseInFrameToPoseStamped(message as PartialMessage<PoseInFrame>);
+  }
+  if (POSE_WITH_COVARIANCE_STAMPED_DATATYPES.has(schemaName)) {
+    return normalizePoseWithCovarianceStamped(message as PartialMessage<PoseWithCovarianceStamped>);
+  }
+  log.warn(`Unexpected schema ${schemaName} when backfilling the pose trail of ${event.topic}`);
+  return undefined;
+}
+
+function createTrailMarker(points: readonly Point[], settings: LayerSettingsPose): Marker {
+  return {
+    header: { frame_id: "", stamp: TIME_ZERO },
+    ns: "",
+    id: 0,
+    type: MarkerType.LINE_STRIP,
+    action: MarkerAction.ADD,
+    pose: makePose(),
+    scale: { x: settings.lineWidth, y: 1, z: 1 },
+    color: stringToRgba(makeRgba(), settings.color),
+    lifetime: TIME_ZERO,
+    frame_locked: true,
+    points: points.slice(),
+    colors: [],
+    text: "",
+    mesh_resource: "",
+    mesh_use_embedded_materials: false,
+  };
 }
 
 export function createArrowMarker(arrowScale: [number, number, number], color: ColorRGBA): Marker {

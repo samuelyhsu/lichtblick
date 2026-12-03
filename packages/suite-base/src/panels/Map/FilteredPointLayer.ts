@@ -4,18 +4,14 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
-import { FeatureGroup, CircleMarker, PathOptions, Ellipse } from "leaflet";
+import { FeatureGroup, PathOptions, Ellipse } from "leaflet";
 
 import { POINT_MARKER_RADIUS } from "@lichtblick/suite-base/panels/Map/constants";
-import { MessageEvent } from "@lichtblick/suite-base/players/types";
 
 import "leaflet-ellipse";
 import { getAccuracy } from "./getAccuracy";
-import { FilteredPointLayerArgs, NavSatFixMsg } from "./types";
-
-class PointMarker extends CircleMarker {
-  public messageEvent?: MessageEvent<NavSatFixMsg>;
-}
+import { bindPointInteractions, PointMarker } from "./pointMarkers";
+import { FilteredPointLayerArgs } from "./types";
 
 /**
  * Create a leaflet LayerGroup with filtered points
@@ -34,9 +30,6 @@ function FilteredPointLayer(args: FilteredPointLayerArgs): FeatureGroup {
 
   // track which pixels have been used
   const sparse2d: (boolean | undefined)[][] = [];
-
-  // track the currently hovered marker to reset its style when hovering another
-  let currentHoveredMarker: PointMarker | undefined;
 
   for (const messageEvent of points) {
     const lat = messageEvent.message.latitude;
@@ -74,48 +67,12 @@ function FilteredPointLayer(args: FilteredPointLayerArgs): FeatureGroup {
     }
   }
 
-  if (args.onHover) {
-    markersLayer.on("mouseover", (event) => {
-      const marker = event.sourceTarget as PointMarker;
-
-      // Reset previous hovered marker if there is one
-      if (currentHoveredMarker && currentHoveredMarker !== marker) {
-        currentHoveredMarker.setStyle(defaultStyle);
-      }
-
-      // Set new marker as hovered
-      currentHoveredMarker = marker;
-      marker.setStyle({ color: args.hoverColor });
-      marker.bringToFront();
-      args.onHover?.(marker.messageEvent);
-    });
-    markersLayer.on("mouseout", (event) => {
-      const marker = event.sourceTarget as PointMarker;
-      // Only reset if this is the currently hovered marker
-      if (currentHoveredMarker === marker) {
-        marker.setStyle(defaultStyle);
-        currentHoveredMarker = undefined;
-        args.onHover?.(undefined);
-      }
-    });
-
-    // Handle case when mouse leaves the entire layer group
-    markersLayer.on("mouseleave", () => {
-      if (currentHoveredMarker) {
-        currentHoveredMarker.setStyle(defaultStyle);
-        currentHoveredMarker = undefined;
-        args.onHover?.(undefined);
-      }
-    });
-  }
-  if (args.onClick) {
-    markersLayer.on("click", (event) => {
-      const marker = event.sourceTarget as PointMarker;
-      if (marker.messageEvent) {
-        args.onClick?.(marker.messageEvent);
-      }
-    });
-  }
+  bindPointInteractions(markersLayer, {
+    defaultStyle,
+    hoverColor: args.hoverColor,
+    onHover: args.onHover,
+    onClick: args.onClick,
+  });
 
   return markersLayer;
 }
