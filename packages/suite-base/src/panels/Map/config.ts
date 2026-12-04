@@ -17,6 +17,40 @@ import {
 } from "@lichtblick/suite";
 import { lineColors } from "@lichtblick/suite-base/util/plotColors";
 
+import { TiandituTileStatus } from "./tianditu";
+
+/** The "Tile layer" options; MapPanel has a layer for each value. */
+const TILE_LAYER_OPTIONS = [
+  { label: "Map", value: "map" },
+  { label: "Satellite", value: "satellite" },
+  { label: "Tianditu map", value: "tianditu-map" },
+  { label: "Tianditu satellite", value: "tianditu-satellite" },
+  { label: "Custom", value: "custom" },
+] as const;
+
+export type TileLayerName = (typeof TILE_LAYER_OPTIONS)[number]["value"];
+
+export function isTiandituLayer(layer: string): boolean {
+  return layer === "tianditu-map" || layer === "tianditu-satellite";
+}
+
+/** The browser's Tianditu key, and the problem keeping its tiles off the map, if any. */
+export type TiandituKeyState = { key: string | undefined; problem: string | undefined };
+
+/** Why the Tianditu tiles are missing, worded for both the map and the key field. */
+export function tiandituKeyProblem(
+  key: string | undefined,
+  tileStatus: TiandituTileStatus,
+): string | undefined {
+  if (key == undefined) {
+    return "Enter your Tianditu key in the panel settings to load the map tiles.";
+  }
+  if (tileStatus === "failed") {
+    return "Tianditu tiles failed to load. Check the Tianditu key in the panel settings.";
+  }
+  return undefined;
+}
+
 // Persisted panel state
 export type Config = {
   center?: { lat: number; lon: number };
@@ -124,6 +158,7 @@ function isGeoJSONSchema(schemaName: string) {
 export function buildSettingsTree(
   config: Config,
   eligibleTopics: Omit<Topic, "datatype">[],
+  tianditu: TiandituKeyState,
 ): SettingsTreeNodes {
   const topics: SettingsTreeNodes = _.transform(
     eligibleTopics,
@@ -173,13 +208,20 @@ export function buildSettingsTree(
       label: "Tile layer",
       input: "select",
       value: config.layer,
-      options: [
-        { label: "Map", value: "map" },
-        { label: "Satellite", value: "satellite" },
-        { label: "Custom", value: "custom" },
-      ],
+      options: [...TILE_LAYER_OPTIONS],
     },
   };
+
+  if (isTiandituLayer(config.layer)) {
+    generalSettings.tiandituKey = {
+      label: "Tianditu key",
+      input: "string",
+      value: tianditu.key,
+      placeholder: "Required",
+      error: tianditu.problem,
+      help: "Your Tianditu key. It is saved in this browser for every Map panel and is not saved with the layout.",
+    };
+  }
 
   // Only show the custom url input when the user selects the custom layer
   if (config.layer === "custom") {

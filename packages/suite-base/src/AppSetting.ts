@@ -19,6 +19,11 @@ export enum AppSetting {
   ROS_PACKAGE_PATH = "ros.ros_package_path",
   ENABLE_NEW_TOPNAV = "enableNewTopNav",
 
+  // Map panel
+  // Kept per browser rather than in the panel config, so one entry serves every Map panel and
+  // layout, and sharing a layout does not share the key.
+  TIANDITU_KEY = "map.tiandituKey",
+
   // Privacy
   TELEMETRY_ENABLED = "telemetry.telemetryEnabled",
   CRASH_REPORTING_ENABLED = "telemetry.crashReportingEnabled",

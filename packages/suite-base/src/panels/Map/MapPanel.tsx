@@ -19,7 +19,7 @@ import {
 import * as _ from "lodash-es";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useResizeDetector } from "react-resize-detector";
-import { useDebouncedCallback } from "use-debounce";
+import { useDebounce, useDebouncedCallback } from "use-debounce";
 
 import { filterMap } from "@lichtblick/den/collection";
 import { compare, toSec } from "@lichtblick/rostime";
@@ -30,15 +30,26 @@ import {
   Subscription,
   Topic,
 } from "@lichtblick/suite";
+import { AppSetting } from "@lichtblick/suite-base/AppSetting";
 import EmptyState from "@lichtblick/suite-base/components/EmptyState";
 import Stack from "@lichtblick/suite-base/components/Stack";
+import { useAppConfigurationValue } from "@lichtblick/suite-base/hooks/useAppConfigurationValue";
 import FilteredPointLayer from "@lichtblick/suite-base/panels/Map/FilteredPointLayer";
-import { POINT_MARKER_RADIUS } from "@lichtblick/suite-base/panels/Map/constants";
+import { MAX_ZOOM, POINT_MARKER_RADIUS } from "@lichtblick/suite-base/panels/Map/constants";
 import ThemeProvider from "@lichtblick/suite-base/theme/ThemeProvider";
 import { darkColor, lightColor, lineColors } from "@lichtblick/suite-base/util/plotColors";
 
 import { NavTrailLayer } from "./NavTrailLayer";
-import { buildSettingsTree, Config, updateConfig, validateCustomUrl } from "./config";
+import { TiandituKeyHint } from "./TiandituKeyHint";
+import {
+  buildSettingsTree,
+  Config,
+  isTiandituLayer,
+  tiandituKeyProblem,
+  TileLayerName,
+  updateConfig,
+  validateCustomUrl,
+} from "./config";
 import { messagePointStyle } from "./pointStyle";
 import {
   GeoJsonMessage,
@@ -49,6 +60,7 @@ import {
   isValidMapMessage,
   parseGeoJSON,
 } from "./support";
+import { TiandituLayer, TiandituTileStatus } from "./tianditu";
 import { MapPanelMessage, NavSatFixMsg, Point } from "./types";
 
 type MapPanelProps = {
@@ -84,31 +96,61 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
   });
 
   const [tileLayer] = useState(
-    new TileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="http://osm.org/copyright">OpenStreetMap</a> contributors',
-      maxNativeZoom: 18,
-      maxZoom: 24,
-    }),
+    () =>
+      new TileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: '&copy; <a href="http://osm.org/copyright">OpenStreetMap</a> contributors',
+        maxNativeZoom: 18,
+        maxZoom: MAX_ZOOM,
+      }),
   );
 
   const [satelliteLayer] = useState(
-    new TileLayer(
-      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-      {
-        attribution:
-          "&copy; Esri &mdash; Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community",
-        maxNativeZoom: 18,
-        maxZoom: 24,
-      },
-    ),
+    () =>
+      new TileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        {
+          attribution:
+            "&copy; Esri &mdash; Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community",
+          maxNativeZoom: 18,
+          maxZoom: MAX_ZOOM,
+        },
+      ),
   );
 
   const [customLayer] = useState(
-    new TileLayer("https://example.com/{z}/{y}/{x}", {
-      attribution: "",
-      maxNativeZoom: 18,
-      maxZoom: 24,
+    () =>
+      new TileLayer("https://example.com/{z}/{y}/{x}", {
+        attribution: "",
+        maxNativeZoom: 18,
+        maxZoom: MAX_ZOOM,
+      }),
+  );
+
+  const [tiandituKey, setTiandituKey] = useAppConfigurationValue<string>(AppSetting.TIANDITU_KEY);
+  // Reloading the tiles on every keystroke would request them with each partial key.
+  const [debouncedTiandituKey] = useDebounce(tiandituKey, 500);
+
+  const [tiandituTileStatus, setTiandituTileStatus] = useState<TiandituTileStatus>("loading");
+  const [tiandituMapLayer] = useState(
+    () => new TiandituLayer("vec", "cva", tiandituKey, setTiandituTileStatus),
+  );
+  const [tiandituSatelliteLayer] = useState(
+    () => new TiandituLayer("img", "cia", tiandituKey, setTiandituTileStatus),
+  );
+  const tianditu = useMemo(
+    () => ({ key: tiandituKey, problem: tiandituKeyProblem(tiandituKey, tiandituTileStatus) }),
+    [tiandituKey, tiandituTileStatus],
+  );
+
+  const tileLayers = useMemo(
+    (): Record<TileLayerName, Layer> => ({
+      map: tileLayer,
+      satellite: satelliteLayer,
+      "tianditu-map": tiandituMapLayer.layer,
+      "tianditu-satellite": tiandituSatelliteLayer.layer,
+      custom: customLayer,
     }),
+    [customLayer, satelliteLayer, tileLayer, tiandituMapLayer, tiandituSatelliteLayer],
   );
 
   // Panel state management to update our set of messages
@@ -211,27 +253,40 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
     });
   }, [topics]);
 
-  const settingsActionHandler = useCallback((action: SettingsTreeAction) => {
-    if (action.action === "update") {
+  const settingsActionHandler = useCallback(
+    (action: SettingsTreeAction) => {
+      if (action.action !== "update") {
+        return;
+      }
+      const { path, input, value } = action.payload;
+      if (path[0] === "general" && path[1] === "tiandituKey" && input === "string") {
+        // Trimmed, and removed when blank, so that undefined is the only "no key" value.
+        const key = value?.trim() ?? "";
+        void setTiandituKey(key.length > 0 ? key : undefined);
+        return;
+      }
       setConfig((oldConfig) => updateConfig(oldConfig, action.payload));
-    }
-  }, []);
+    },
+    [setTiandituKey],
+  );
 
   useEffect(() => {
-    if (config.layer === "map") {
-      currentMap?.addLayer(tileLayer);
-      currentMap?.removeLayer(satelliteLayer);
-      currentMap?.removeLayer(customLayer);
-    } else if (config.layer === "satellite") {
-      currentMap?.addLayer(satelliteLayer);
-      currentMap?.removeLayer(tileLayer);
-      currentMap?.removeLayer(customLayer);
-    } else if (config.layer === "custom") {
-      currentMap?.addLayer(customLayer);
-      currentMap?.removeLayer(tileLayer);
-      currentMap?.removeLayer(satelliteLayer);
+    if (!currentMap) {
+      return;
     }
-  }, [config.layer, currentMap, customLayer, satelliteLayer, tileLayer]);
+    for (const [layerName, layer] of Object.entries(tileLayers)) {
+      if (layerName === config.layer) {
+        currentMap.addLayer(layer);
+      } else {
+        currentMap.removeLayer(layer);
+      }
+    }
+  }, [config.layer, currentMap, tileLayers]);
+
+  useEffect(() => {
+    tiandituMapLayer.setKey(debouncedTiandituKey);
+    tiandituSatelliteLayer.setKey(debouncedTiandituKey);
+  }, [debouncedTiandituKey, tiandituMapLayer, tiandituSatelliteLayer]);
 
   useEffect(() => {
     if (config.layer === "custom") {
@@ -276,9 +331,9 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
   useEffect(() => {
     context.updatePanelSettingsEditor({
       actionHandler: settingsActionHandler,
-      nodes: buildSettingsTree(config, eligibleTopics),
+      nodes: buildSettingsTree(config, eligibleTopics, tianditu),
     });
-  }, [config, context, eligibleTopics, settingsActionHandler]);
+  }, [config, context, eligibleTopics, settingsActionHandler, tianditu]);
 
   // Watching currentTime renders the panel on every playback tick instead of only when new GPS
   // messages arrive, so only start once a decay time needs it. The extension API has no
@@ -377,7 +432,8 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
       return;
     }
 
-    const map = new LeafMap(mapContainerRef.current);
+    // Bounds the zoom also while no tile layer is on the map, such as Tianditu without a key.
+    const map = new LeafMap(mapContainerRef.current, { maxZoom: MAX_ZOOM });
 
     // Remove default prefix from the attribution control
     map.attributionControl.setPrefix(false);
@@ -781,6 +837,9 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
             visibility: center ? "visible" : "hidden",
           }}
         />
+        {center && isTiandituLayer(config.layer) && tianditu.problem != undefined && (
+          <TiandituKeyHint problem={tianditu.problem} />
+        )}
       </Stack>
     </ThemeProvider>
   );

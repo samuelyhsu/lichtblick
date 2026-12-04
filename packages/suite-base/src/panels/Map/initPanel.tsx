@@ -13,6 +13,9 @@ import LeafletShadowIconUrl from "leaflet/dist/images/marker-shadow.png";
 import { useCrash } from "@lichtblick/hooks";
 import { PanelExtensionContext } from "@lichtblick/suite";
 import { CaptureErrorBoundary } from "@lichtblick/suite-base/components/CaptureErrorBoundary";
+import AppConfigurationContext, {
+  IAppConfiguration,
+} from "@lichtblick/suite-base/context/AppConfigurationContext";
 import { createSyncRoot } from "@lichtblick/suite-base/panels/createSyncRoot";
 
 import MapPanel from "./MapPanel";
@@ -34,11 +37,15 @@ L.Marker.prototype.options.icon = L.icon({
 
 export function initPanel(
   crash: ReturnType<typeof useCrash>,
+  appConfiguration: IAppConfiguration,
   context: PanelExtensionContext,
 ): () => void {
+  // The panel renders in a React root of its own, outside the app's providers.
   return createSyncRoot(
     <CaptureErrorBoundary onError={crash}>
-      <MapPanel context={context} />
+      <AppConfigurationContext.Provider value={appConfiguration}>
+        <MapPanel context={context} />
+      </AppConfigurationContext.Provider>
     </CaptureErrorBoundary>,
     context.panelElement,
   );

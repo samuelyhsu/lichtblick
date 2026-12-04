@@ -10,6 +10,7 @@ import { useMemo } from "react";
 import { useCrash } from "@lichtblick/hooks";
 import Panel from "@lichtblick/suite-base/components/Panel";
 import { PanelExtensionAdapter } from "@lichtblick/suite-base/components/PanelExtensionAdapter";
+import { useAppConfiguration } from "@lichtblick/suite-base/context/AppConfigurationContext";
 import { SaveConfig } from "@lichtblick/suite-base/types/panels";
 
 import { initPanel } from "./initPanel";
@@ -21,7 +22,11 @@ type Props = {
 
 function MapPanelAdapter(props: Props) {
   const crash = useCrash();
-  const boundInitPanel = useMemo(() => initPanel.bind(undefined, crash), [crash]);
+  const appConfiguration = useAppConfiguration();
+  const boundInitPanel = useMemo(
+    () => initPanel.bind(undefined, crash, appConfiguration),
+    [appConfiguration, crash],
+  );
 
   return (
     <PanelExtensionAdapter
