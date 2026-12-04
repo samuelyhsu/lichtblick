@@ -246,10 +246,10 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
   }, [config.layer, config.customTileUrl, customLayer]);
 
   useEffect(() => {
-    if (config.layer === "custom") {
-      customLayer.options.maxNativeZoom = config.maxNativeZoom;
-    }
-  }, [config.layer, config.maxNativeZoom, customLayer]);
+    customLayer.options.maxNativeZoom = config.maxNativeZoom;
+    // The tiles on the map keep the level they were loaded at until a redraw.
+    customLayer.redraw();
+  }, [config.maxNativeZoom, customLayer]);
 
   // Subscribe to eligible and enabled topics
   useEffect(() => {
