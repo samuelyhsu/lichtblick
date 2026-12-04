@@ -6,7 +6,6 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
 import { Feature } from "geojson";
-import { produce } from "immer";
 import {
   CircleMarker,
   FeatureGroup,
@@ -39,7 +38,7 @@ import ThemeProvider from "@lichtblick/suite-base/theme/ThemeProvider";
 import { darkColor, lightColor, lineColors } from "@lichtblick/suite-base/util/plotColors";
 
 import { NavTrailLayer } from "./NavTrailLayer";
-import { buildSettingsTree, Config, validateCustomUrl } from "./config";
+import { buildSettingsTree, Config, updateConfig, validateCustomUrl } from "./config";
 import { messagePointStyle } from "./pointStyle";
 import {
   GeoJsonMessage,
@@ -213,81 +212,8 @@ function MapPanel(props: MapPanelProps): React.JSX.Element {
   }, [topics]);
 
   const settingsActionHandler = useCallback((action: SettingsTreeAction) => {
-    if (action.action !== "update") {
-      return;
-    }
-
-    const { path, input, value } = action.payload;
-
-    if (path[0] === "topics" && input === "boolean") {
-      const topic = path[1];
-      if (topic) {
-        setConfig(
-          produce((draft) => {
-            draft.disabledTopics =
-              value === true
-                ? _.difference(draft.disabledTopics, [topic])
-                : _.union(draft.disabledTopics, [topic]);
-          }),
-        );
-      }
-    }
-
-    if (path[0] === "topics" && path[2] === "coloring") {
-      const topic = path[1];
-      if (topic) {
-        setConfig(
-          produce((draft) => {
-            if (value === "Custom") {
-              draft.topicColors[topic] = lineColors[0]!;
-            } else {
-              delete draft.topicColors[topic];
-            }
-          }),
-        );
-      }
-    }
-
-    if (path[0] === "topics" && path[2] === "color" && input === "rgb" && value != undefined) {
-      const topic = path[1];
-      if (topic) {
-        setConfig(
-          produce((draft) => {
-            draft.topicColors[topic] = value;
-          }),
-        );
-      }
-    }
-
-    if (path[1] === "layer" && input === "select") {
-      setConfig((oldConfig) => {
-        return { ...oldConfig, layer: String(value) };
-      });
-    }
-
-    if (path[1] === "customTileUrl" && input === "string") {
-      setConfig((oldConfig) => {
-        return { ...oldConfig, customTileUrl: String(value) };
-      });
-    }
-
-    if (path[1] === "maxNativeZoom" && input === "select") {
-      setConfig((oldConfig) => {
-        const zoom = parseInt(String(value));
-        return { ...oldConfig, maxNativeZoom: isFinite(zoom) ? zoom : oldConfig.maxNativeZoom };
-      });
-    }
-
-    if (path[1] === "followTopic" && input === "select") {
-      setConfig((oldConfig) => {
-        return { ...oldConfig, followTopic: String(value) };
-      });
-    }
-
-    if (path[1] === "decayTime" && input === "number") {
-      setConfig((oldConfig) => {
-        return { ...oldConfig, decayTime: value };
-      });
+    if (action.action === "update") {
+      setConfig((oldConfig) => updateConfig(oldConfig, action.payload));
     }
   }, []);
 

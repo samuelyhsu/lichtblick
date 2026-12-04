@@ -5,10 +5,17 @@
 // License, v2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
+import { produce } from "immer";
 import * as _ from "lodash-es";
 
 import { filterMap } from "@lichtblick/den/collection";
-import { SettingsTreeFields, SettingsTreeNodes, Topic } from "@lichtblick/suite";
+import {
+  SettingsTreeActionUpdatePayload,
+  SettingsTreeFields,
+  SettingsTreeNodes,
+  Topic,
+} from "@lichtblick/suite";
+import { lineColors } from "@lichtblick/suite-base/util/plotColors";
 
 // Persisted panel state
 export type Config = {
@@ -39,6 +46,67 @@ export function validateCustomUrl(url: string): Error | undefined {
   }
 
   return undefined;
+}
+
+/**
+ * The config after an edit in the settings tree, or `config` itself when the edit changes nothing.
+ * A field is matched by its node as well as its name, since a topic's node is named after the
+ * topic and may share a name with a General field.
+ */
+export function updateConfig(config: Config, update: SettingsTreeActionUpdatePayload): Config {
+  const { input, value } = update;
+  const [node, name, topicField] = update.path;
+  if (name == undefined) {
+    return config;
+  }
+
+  if (node === "topics") {
+    const topic = name;
+    if (input === "boolean") {
+      return produce(config, (draft) => {
+        draft.disabledTopics =
+          value === true
+            ? _.difference(draft.disabledTopics, [topic])
+            : _.union(draft.disabledTopics, [topic]);
+      });
+    }
+    if (topicField === "coloring") {
+      return produce(config, (draft) => {
+        if (value === "Custom") {
+          draft.topicColors[topic] = lineColors[0]!;
+        } else {
+          delete draft.topicColors[topic];
+        }
+      });
+    }
+    if (topicField === "color" && input === "rgb" && value != undefined) {
+      return produce(config, (draft) => {
+        draft.topicColors[topic] = value;
+      });
+    }
+    return config;
+  }
+
+  if (node !== "general") {
+    return config;
+  }
+  if (name === "layer" && input === "select") {
+    return { ...config, layer: String(value) };
+  }
+  if (name === "customTileUrl" && input === "string") {
+    return { ...config, customTileUrl: String(value) };
+  }
+  if (name === "maxNativeZoom" && input === "select") {
+    const zoom = parseInt(String(value));
+    return { ...config, maxNativeZoom: isFinite(zoom) ? zoom : config.maxNativeZoom };
+  }
+  if (name === "followTopic" && input === "select") {
+    return { ...config, followTopic: String(value) };
+  }
+  if (name === "decayTime" && input === "number") {
+    return { ...config, decayTime: value };
+  }
+  return config;
 }
 
 function isGeoJSONSchema(schemaName: string) {
